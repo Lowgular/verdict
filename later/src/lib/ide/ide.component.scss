@@ -1,0 +1,247 @@
+:host {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* The section.ide-shell inside <lg-ide> fills the space the card gives it */
+lg-ide > .ide-shell {
+  display: grid;
+  grid-template-rows: auto 1fr; /* toolbar + content */
+  gap: 8px;
+  min-height: 0; /* allow the 1fr row to shrink */
+  width: 100%;
+  /* don't set height here—size flows from parent flex item */
+}
+
+/* =========================
+     IDE layout (no vh, no % heights except the editor split ratio)
+     ========================= */
+.ide-layout {
+  --left-w: 240px;
+  --right-w: 340px;
+  --editor-h: 60%; /* relative to center column when bottom is visible */
+
+  display: flex;
+  gap: 8px;
+  /* Fill the 1fr row from .ide-shell */
+  block-size: 100%;
+  min-height: 0;
+}
+
+/* Toolbar */
+.ide-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ide-toolbar__spacer {
+  margin-left: auto;
+}
+
+/* Shared pane styling */
+.ide-pane {
+  background: var(--surface-2);
+  border: 1px solid var(--container-outline-weak);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  min-height: 0; /* critical for nested flex scrolling */
+}
+
+/* Optional: fixed header + scrolling body inside panes */
+.ide-pane__title {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--container-outline-weak);
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  flex: 0 0 auto;
+}
+.ide-pane__body {
+  padding: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto; /* only body scrolls if you use this structure */
+}
+
+/* Left / Right columns own their scrollbars */
+.ide-left {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--left-w);
+  min-width: 160px;
+  max-width: 520px;
+  min-height: 0;
+  overflow: auto; /* entire pane scrolls with your current HTML */
+}
+.ide-right {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--right-w);
+  min-width: 160px;
+  max-width: 520px;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Center column */
+.ide-center {
+  flex: 1 1 auto;
+  min-width: 240px;
+  min-height: 0; /* critical */
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden; /* center manages its own inner scrolls */
+}
+
+/* Toggle when bottom panel is present */
+.ide-center.has-bottom .ide-top {
+  flex: 0 0 var(--editor-h);
+}
+.ide-center.has-bottom .ide-bottom {
+  flex: 1 1 auto;
+  min-height: 120px;
+}
+
+/* Without bottom panel, hide gutter and make top fill */
+.ide-center:not(.has-bottom) .gutter-y,
+.ide-center:not(.has-bottom) .ide-bottom {
+  display: none;
+}
+.ide-center:not(.has-bottom) .ide-top {
+  flex: 1 1 auto;
+  max-height: 100%;
+}
+
+/* Top / Bottom surfaces inside center */
+.ide-top,
+.ide-bottom {
+  background: var(--surface);
+  border: 1px solid var(--container-outline-weak);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  min-height: 0; /* critical */
+  overflow: auto; /* scroll when content overflows */
+}
+
+.ide-top {
+  /* When .has-bottom is present, size is controlled by --editor-h */
+  min-height: 140px;
+  max-height: 85%;
+}
+.ide-bottom {
+  min-height: 120px;
+}
+
+/* Gutters (drag handles) */
+.gutter-x,
+.gutter-y {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  transition: background-color 0.12s ease;
+  touch-action: none;
+}
+
+/* Vertical (between columns) */
+.gutter-x {
+  flex: 0 0 6px;
+  cursor: col-resize;
+  border-left: 1px dashed var(--container-outline-weak);
+  border-right: 1px dashed var(--container-outline-weak);
+  background-image: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in oklab, var(--primary) 20%, transparent),
+    transparent
+  );
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  opacity: 0.5;
+}
+
+/* Horizontal (between editor/terminal) */
+.gutter-y {
+  height: 6px;
+  cursor: row-resize;
+  border-top: 1px dashed var(--container-outline-weak);
+  border-bottom: 1px dashed var(--container-outline-weak);
+  background-image: linear-gradient(
+    to right,
+    transparent,
+    color-mix(in oklab, var(--primary) 20%, transparent),
+    transparent
+  );
+  opacity: 0.5;
+}
+
+/* Hover/drag feedback */
+.gutter-x:hover,
+.gutter-y:hover {
+  opacity: 0.9;
+}
+.ide-dragging .gutter-x,
+.ide-dragging .gutter-y {
+  background-color: color-mix(in oklab, var(--primary) 10%, transparent);
+}
+
+/* Small screens */
+@media (max-width: 900px) {
+  .ide-left,
+  .ide-right {
+    min-width: 120px;
+  }
+}
+
+/* Safety net: ensure every container can shrink */
+.ide-shell,
+.ide-layout,
+.ide-center,
+.ide-left,
+.ide-right,
+.ide-top,
+.ide-bottom {
+  min-height: 0;
+}
+
+// ------
+:host > .ide-shell,
+.ide-layout,
+.ide-center,
+.ide-top {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow-x: hidden;
+}
+
+.ide-top {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; /* no sideways scroll here */
+}
+
+/* First child of .ide-top is your tab bar host (lg-file-tab) */
+.ide-top > *:first-child {
+  flex: 0 0 auto;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow-x: auto; /* <— horizontal scrollbar lives here */
+  overflow-y: hidden;
+  contain: inline-size; /* isolates its intrinsic width so it can’t push parents */
+  scrollbar-gutter: stable both-edges;
+}
+
+/* Diff editor fills the rest; #container is the Monaco mount */
+.ide-top > lg-diff-editor {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  display: block;
+}
+.ide-top > lg-diff-editor #container {
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+}

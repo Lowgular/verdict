@@ -1,0 +1,242 @@
+// artifacts features [--url <address>] [<feature | scenario>…] [--tag <tag>]: plays the scenarios.
+// The features folder is the one the command is run in (or its tests/features, or features): its *.feature
+// files are the golden behaviour and its app.md says how to play them. One tester agent per scenario, a few at
+// a time, each with a browser per person (Playwright's MCP server, recording a trace with a group per step).
+// Each leaves <feature>/<scenario>/: result.json, steps/<n>.png, trace/<person>.zip, agent.log.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseArgs, wholeNumber } from '../server/args.mjs';
+import { NAME, ROOT, usageError } from '../server/config.mjs';
+import { describeFolder, readSettings, SETTINGS, writeSettings } from '../server/folder.mjs';
+import { chooseScenarios, peopleOf, readFeaturesApp, readScenarios, resolveFeaturesDir, stepText } from '../server/features.mjs';
+import { checkoutState, claudeArgs, commandLine, defaultModel, login, onPath, runAgent } from './agent.mjs';
+import { MCP_CLI, peopleBrowsers } from './browser.mjs';
+import { fill } from './ui.mjs';
+
+export const DEFAULT_PARALLEL = 3;
+const TOOLS = ['Read', 'Write', 'Bash'];
+
+export const ARTIFACTS_FEATURES_HELP = `  Plays the scenarios of the feature files and leaves the evidence. The features folder is the one you are
+  in when it has *.feature files, else its tests/features or features; its app.md says how to play them
+  (where, the people — a table of \`logins\` — and how to set a scene up).
+  <feature | scenario>…   only these: a feature's name (list), or a scenario, "<feature>/<its name, or the
+                          start of it, in lowercase-with-dashes>" (default: every scenario)
+  --tag <tag>         only the scenarios with this tag (core, @open, …); may be given more than once
+  --url <address>     where the app is running. Remembered in ./${SETTINGS} of the features folder.
+  --parallel <n>      how many testers run at a time (default ${DEFAULT_PARALLEL})
+  --model <model>     the model the testers run on (default: VERDICT_MODEL, else ${defaultModel({ DOTENV: 'off' })})
+  --video             record a video of each person's browser too (the trace is always recorded)
+  --dry-run           print each tester's filled brief and exact command, check what is needed, run nothing
+  One headless Claude Code agent per scenario, with a browser per person of app.md, each recording a trace.
+  It writes <feature>/<scenario>/result.json (a verdict, and per step: pass, fail or not-played, a note,
+  the time), steps/<n>.png (a frame per step), trace/<person>.zip (Playwright's trace: every action with the
+  page before and after, under a group per step) and agent.log. Playing a scenario again replaces its folder.`;
+
+/** The brief of one scenario. `out`: where it saves, relative to the features folder. */
+export function briefFor(s, { url, app, out, browsers, code = '' }) {
+  let n = 0;
+  const line = (step, background) => `${String(++n).padStart(2, '0')}. ${stepText(step)}${background ? '   (background)' : ''}`;
+  const steps = [
+    ...(s.background.length ? ['Background:', ...s.background.map((st) => line(st, true)), ''] : []),
+    `Scenario: ${s.name}`,
+    ...s.steps.map((st) => line(st, false)),
+  ].join('\n');
+  return fill(path.join(ROOT, 'briefs', 'features.md'), {
+    id: s.id, url, out, file: s.file,
+    code: code ? `- The build's code, to read (never to change): \`${code}\`` : '',
+    tags: s.tags.length ? s.tags.map((t) => '@' + t).join(' ') : 'no tags',
+    browsers: browsers.people.map(({ person, server }) => `  - ${person}: the tools of \`${server}\``).join('\n'),
+    app: app.trim() || 'Nothing more was written about the app: the steps say what is needed.',
+    feature: [s.featureName, s.featureText].filter(Boolean).join('\n'),
+    rule: s.rule ? `Rule: ${s.rule}\n${s.ruleText}` : '',
+    steps,
+  });
+}
+
+const stepCount = (s) => s.background.length + s.steps.length;
+
+async function answers(url) {
+  try { await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'manual' }); return true; } catch { return false; }
+}
+
+/** The trace files a browser left under its own folder: [{ dir, name }] for each <name>.trace. */
+function tracesIn(dir) {
+  const found = [];
+  const walk = (d) => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.isDirectory()) walk(path.join(d, e.name));
+      else if (e.name.endsWith('.trace')) found.push({ dir: d, name: e.name.slice(0, -'.trace'.length) });
+    }
+  };
+  walk(dir);
+  return found;
+}
+
+const MARK = { pass: '✓', fail: '✗', 'not-played': '○' };
+
+/**
+ * Writes each step's verdict into the trace: the group the tester opened for step 08, "08 · …", becomes
+ * "✓ 08 · …" (✗ failed, ○ not played), so the trace viewer's action list says it too. The trace is JSON lines;
+ * only the titles of those groups change.
+ * @param {string} file a .trace file
+ * @param {Array<{ n, status }>} steps what result.json says of the steps
+ */
+export function markTrace(file, steps) {
+  const status = new Map(steps.map((s) => [Number(s.n), s.status]));
+  const text = fs.readFileSync(file, 'utf8');
+  const marked = text.replace(/"title":"(\d{2}) ·/g, (all, nn) => {
+    const mark = MARK[status.get(Number(nn))];
+    return mark ? `"title":"${mark} ${nn} ·` : all;
+  });
+  if (marked !== text) fs.writeFileSync(file, marked);
+}
+
+/** After a tester: each person's trace at trace/<person>.zip (the form Playwright's trace viewer opens), their
+ *  video, when one was recorded, at video/<person>.webm, the browsers' own files gone. */
+function tidy(out, people) {
+  for (const { person } of people) {
+    const dir = path.join(out, 'video', person);
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.webm')).map((f) => path.join(dir, f)); } catch { continue; }
+    files.sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs);
+    files.forEach((f, i) => fs.renameSync(f, path.join(out, 'video', `${person}${i ? `-${i + 1}` : ''}.webm`)));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  for (const { person } of people) {
+    const traces = tracesIn(path.join(out, '.tmp', person));
+    let steps = [];
+    try { steps = JSON.parse(fs.readFileSync(path.join(out, 'result.json'), 'utf8')).steps ?? []; } catch { /* no verdicts to write */ }
+    traces.forEach(({ dir, name }, i) => {
+      if (steps.length) markTrace(path.join(dir, `${name}.trace`), steps);
+      fs.mkdirSync(path.join(out, 'trace'), { recursive: true });
+      const zip = path.join(out, 'trace', `${person}${i ? `-${i + 1}` : ''}.zip`);
+      // the trace, its network log, and the folders it points into (resources/, screencast/ — its film strip)
+      const others = new Set(traces.filter((t) => t.dir === dir && t.name !== name).flatMap((t) => [`${t.name}.trace`, `${t.name}.network`]));
+      const parts = fs.readdirSync(dir).filter((f) => !others.has(f));
+      spawnSync('zip', ['-q', '-r', zip, ...parts], { cwd: dir });
+    });
+  }
+  fs.rmSync(path.join(out, '.tmp'), { recursive: true, force: true });
+}
+
+/** What a tester left: its verdict and how many steps it says passed, or why there is none. */
+function outcome(out) {
+  let r;
+  try { r = JSON.parse(fs.readFileSync(path.join(out, 'result.json'), 'utf8')); } catch { return { verdict: 'none', steps: [], frames: 0, traces: 0 }; }
+  const steps = Array.isArray(r.steps) ? r.steps : [];
+  const traces = fs.existsSync(path.join(out, 'trace')) ? fs.readdirSync(path.join(out, 'trace')).filter((f) => f.endsWith('.zip')).length : 0;
+  const frames = fs.existsSync(path.join(out, 'steps')) ? fs.readdirSync(path.join(out, 'steps')).filter((f) => f.endsWith('.png')).length : 0;
+  return { verdict: ['pass', 'fail', 'blocked'].includes(r.verdict) ? r.verdict : 'none', steps, frames, traces };
+}
+
+/** @returns {Promise<number>} the exit code */
+export async function artifactsFeatures(args, cwd = process.cwd()) {
+  const spec = { '--url': true, '--parallel': true, '--model': true, '--dry-run': false, '--tag': true, '--video': false };
+  // --tag may be given more than once
+  const tags = [];
+  const rest = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--tag') { if (args[i + 1] === undefined) throw usageError('--tag needs a value'); tags.push(args[++i]); } else rest.push(args[i]);
+  }
+  const { options, rest: picks } = parseArgs(rest, spec);
+  const dir = resolveFeaturesDir(cwd);
+  if (!dir) throw usageError(`no feature files in ${cwd}, nor in its tests/features or features: run this in the features folder`);
+  const folder = describeFolder(dir);
+  const dryRun = !!options['dry-run'];
+  const parallel = options.parallel === undefined ? DEFAULT_PARALLEL : wholeNumber(options.parallel, '--parallel', 1, 16);
+  const model = options.model || defaultModel();
+
+  const all = readScenarios(dir);
+  if (!all.length) throw usageError(`the feature files in ${dir} have no scenarios`);
+  const { chosen, unknown } = chooseScenarios(all, picks, tags);
+  if (unknown.length) throw usageError(`no feature or scenario ${unknown.map((u) => `"${u}"`).join(', ')} here (features: ${[...new Set(all.map((s) => s.feature))].join(', ')})`);
+  if (!chosen.length) throw usageError(`no scenario has the tag${tags.length > 1 ? 's' : ''} ${tags.join(', ')}`);
+
+  const remembered = readSettings(dir).url;
+  const url = (options.url ?? remembered).replace(/\/+$/, '');
+  if (!url) throw usageError(`where is the app running? Nothing is remembered in ${path.join(dir, SETTINGS)} yet: add --url <address>`);
+  if (!/^https?:\/\/[^\s/]+/.test(url)) throw usageError(`--url takes an address like http://localhost:8065, not "${url}"`);
+  if (url !== remembered && !dryRun) {
+    writeSettings(dir, { url });
+    console.error(`${NAME}: remembered in ${path.relative(cwd, path.join(dir, SETTINGS)) || SETTINGS}: ${url}`);
+  }
+
+  const app = readFeaturesApp(dir);
+  // the build's code, when the run has it: the tester may read it (where the build keeps a deadline), never change it
+  const checkout = folder.runDir && fs.existsSync(path.join(folder.runDir, 'checkout', '.git')) ? path.join(folder.runDir, 'checkout') : null;
+  const people = peopleOf(app);
+  const who = login();
+  const claude = onPath('claude');
+  const testers = chosen.map((s) => {
+    const browsers = peopleBrowsers(s.dir, people, process.env, { video: !!options.video });
+    return { s, out: s.dir, browsers, log: path.join(s.dir, 'agent.log'), brief: briefFor(s, { url, app, out: s.id, browsers, code: checkout ? path.relative(dir, checkout) : '' }) };
+  });
+  const argsOf = (t, mcp) => claudeArgs({ model, mcp, tools: [...t.browsers.tools, ...TOOLS], dirs: checkout ? [checkout] : [] });
+  const checks = [
+    ['the app answers', await answers(url), url],
+    ['claude on PATH', !!claude, claude ?? 'not found: install Claude Code'],
+    ['the browser (Playwright MCP) installed', fs.existsSync(MCP_CLI), `${MCP_CLI} — run npm install in ${ROOT}`],
+  ];
+  const ok = checks.every(([, good]) => good);
+
+  if (dryRun) {
+    console.log(`# ${NAME} artifacts features --dry-run: no tester is run, nothing is written.`);
+    console.log(`\nFeatures: ${dir}\nApp: ${url}\nPeople: ${people.length ? people.join(', ') : 'none named in app.md: one browser'}`);
+    console.log(`Testers: ${testers.length}, ${Math.min(parallel, testers.length)} at a time, on ${model}`);
+    console.log(`Login: ${who ? `${who.name} from ${who.from}, on a profile of its own` : 'as `claude` is logged in on this machine (no token in .env or the environment)'}`);
+    for (const t of testers) {
+      console.log(`\n## ${t.s.id} — ${stepCount(t.s)} steps${t.s.tags.length ? ` — ${t.s.tags.map((x) => '@' + x).join(' ')}` : ''}`);
+      console.log(`\n### The brief\n\n${t.brief.trimEnd()}`);
+      console.log(`\n### The command\n\n${commandLine({ cwd: dir, who, args: argsOf(t, '<the browsers config below, in a file>'), log: path.relative(dir, t.log) })}`);
+      console.log(`\n### The browsers (${t.browsers.from})\n\n${JSON.stringify(t.browsers.config, null, 2)}`);
+      if (t.browsers.playwright) for (const { person } of t.browsers.people) console.log(`\n${person}'s Playwright config:\n${JSON.stringify(t.browsers.playwright(person), null, 2)}`);
+    }
+    console.log('\n## The preconditions\n');
+  }
+  for (const [what, good, detail] of checks) if (dryRun || !good) (dryRun ? console.log : console.error)(`${good ? 'ok     ' : 'MISSING'}  ${what}: ${detail}`);
+  if (!ok) { console.error(`${NAME}: not everything the testers need is there (see MISSING above)`); return 1; }
+  if (dryRun) return 0;
+
+  const before = checkout ? checkoutState(checkout) : null;
+  const children = new Set();
+  const stop = () => { for (const c of children) c.kill(); process.exit(130); };
+  process.once('SIGINT', stop); process.once('SIGTERM', stop);
+  console.error(`▸ ${testers.length} ${testers.length === 1 ? 'scenario' : 'scenarios'} on ${model}, ${Math.min(parallel, testers.length)} at a time; a scenario takes some minutes. What each tester says goes to <feature>/<scenario>/agent.log`);
+
+  const results = [];
+  const queue = [...testers];
+  const worker = async () => {
+    for (let t = queue.shift(); t; t = queue.shift()) {
+      const started = Date.now();
+      console.error(`▸ ${t.s.id}: started`);
+      let code;
+      try {
+        fs.rmSync(t.out, { recursive: true, force: true });         // played again, a scenario's evidence is replaced
+        fs.mkdirSync(path.join(t.out, 'steps'), { recursive: true });
+        code = await runAgent({ claude, cwd: dir, brief: t.brief, args: argsOf(t, t.browsers.file()), log: t.log, who, children });
+      } catch (e) { code = `"${e.message}"`; } finally { t.browsers.done(); }
+      tidy(t.out, t.browsers.people);
+      const o = outcome(t.out);
+      const passed = o.steps.filter((x) => x.status === 'pass').length;
+      const minutes = ((Date.now() - started) / 60000).toFixed(1);
+      // a tester that ended without a result: the last thing it said is usually why (a limit, a login)
+      const why = o.verdict === 'none' ? (() => { try { return fs.readFileSync(t.log, 'utf8').trim().split('\n').pop().slice(0, 200); } catch { return ''; } })() : '';
+      console.log(`${t.s.id}: ${o.verdict === 'none' ? 'no result.json' : o.verdict} — ${passed} of ${stepCount(t.s)} steps passed, ${o.frames} frames, ${o.traces} ${o.traces === 1 ? 'trace' : 'traces'} (${minutes} min${code ? `; claude ended with ${code}, see ${path.relative(dir, t.log)}` : ''})${why ? `\n  ${why}` : ''}`);
+      results.push({ s: t.s, verdict: o.verdict });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(parallel, testers.length) }, worker));
+  process.off('SIGINT', stop); process.off('SIGTERM', stop);
+
+  const tally = (list) => ['pass', 'fail', 'blocked', 'none'].map((v) => [v, list.filter((r) => r.verdict === v).length]).filter(([, n]) => n).map(([v, n]) => `${n} ${v === 'none' ? 'without a result' : v}`).join(', ');
+  console.log(`${results.length} ${results.length === 1 ? 'scenario' : 'scenarios'}: ${tally(results)}`);
+  for (const tag of ['core', 'open']) {
+    const some = results.filter((r) => r.s.tags.includes(tag));
+    if (some.length && some.length < results.length) console.log(`  @${tag}: ${tally(some)}`);
+  }
+  if (before && checkoutState(checkout) !== before) console.error(`▸ the run's checkout changed meanwhile — look at git status in ${checkout}`);
+  return results.every((r) => r.verdict === 'pass') ? 0 : 1;
+}

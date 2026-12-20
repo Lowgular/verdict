@@ -1,0 +1,93 @@
+<aside class="card ide-explorer"
+       aria-label="Project Explorer">
+  <header class="ide-explorer__head">
+    <span class="muted">EXPLORER</span>
+  </header>
+
+  <nav class="ide-explorer__body"
+       aria-label="Project files">
+
+    @if (projectExplorerFiles(); as projectExplorerFiles) {
+    @if (projectExplorerFiles.length === 0) {
+    <div class="alert alert--info"
+         role="status">
+      <div class="alert__icon">i</div>
+      <div class="alert__content">
+        <strong class="alert__title">No files found</strong>
+        <span class="alert__msg">Looks like there are no files in this project.</span>
+      </div>
+    </div>
+    } @else {
+    <cdk-tree class="lg-tree"
+              role="tree"
+              aria-multiselectable="false"
+              [dataSource]="projectExplorerFiles"
+              [treeControl]="treeControl">
+      <cdk-nested-tree-node *cdkTreeNodeDef="let node; when: isDirectory">
+        <li class="lg-tree__item is-folder"
+            [class.is-closed]="!isOpen(node.path)"
+            role="treeitem"
+            [attr.aria-expanded]="isOpen(node.path)">
+          <div class="lg-tree__row"
+               [attr.data-folder]="node.path"
+               (click)="toggleFolder(node.path)">
+            <div class="lg-ico lg-chevron"
+                 [innerHTML]="resolveOtherSvg('CHEVRON_DOWN')">
+            </div>
+
+            <span class="mono"
+                  [attr.title]="node.path">{{ node.name }}</span>
+            <span class="lg-tree__trail lg-count"
+                  title="Changed files in this folder">{{ countFiles(node) }}</span>
+          </div>
+          <ul role="group"
+              [hidden]="!isOpen(node.path)">
+            <ng-container cdkTreeNodeOutlet></ng-container>
+          </ul>
+      </cdk-nested-tree-node>
+      <cdk-nested-tree-node *cdkTreeNodeDef="let node">
+        <li class="lg-tree__item"
+            [class.is-active]="activeFile() === node.path"
+            role="treeitem"
+            aria-expanded="true"
+            (click)="onFileClick(node.path)">
+          <div class="lg-tree__row"
+               [attr.data-file]="node.path">
+            <div class="lg-ico"
+                 [innerHTML]="node.path | fileExtension">
+            </div>
+
+            <span class="mono"
+                  [class.bold]="filesModified()[node.path]"
+                  [attr.title]="node.path">{{ node.name }}</span>
+
+            <span class="lg-tree__trail">
+              @if(filesModified()[node.path]; as filesModified) {
+              <span class="lg-status"
+                    [attr.data-flavor]="resolveFlavorFromModification(filesModified)"
+                    [attr.data-status]="filesModified"
+                    [attr.title]="filesModified">{{ statusLetter(filesModified) }}</span>
+              }
+              @if(originalComments()[node.path]; as originalComments) {
+              @for(comment of originalComments; track $index) {
+              <span class="lg-badge is-num plain"
+                    [attr.data-flavor]="comment.color"
+                    title="Info">{{ comment.count }}</span>
+              }
+              }
+              @if(modifiedComments()[node.path]; as modifiedComments) {
+              @for(comment of modifiedComments; track $index) {
+              <span class="lg-badge is-num"
+                    [attr.data-flavor]="comment.color"
+                    title="Info">{{ comment.count }}</span>
+              }
+              }
+            </span>
+          </div>
+        </li>
+      </cdk-nested-tree-node>
+    </cdk-tree>
+    }
+    }
+  </nav>
+</aside>

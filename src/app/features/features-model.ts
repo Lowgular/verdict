@@ -1,0 +1,78 @@
+// The shapes of the features view, as the local server gives them (server/server.mjs featuresApi).
+
+export type Verdict = 'pass' | 'fail' | 'blocked';
+export type StepStatus = 'pass' | 'fail' | 'not-played';
+
+/** What a tester wrote of one step (result.json). */
+export interface PlayedStep {
+  n: number;
+  text: string;
+  background?: boolean;
+  person?: string;
+  status: StepStatus;
+  note?: string;
+  how?: string;
+  frame?: string | null;
+  at?: string;
+}
+
+export interface ScenarioResult {
+  verdict: Verdict | null;
+  summary: string;
+  started: string | null;
+  finished: string | null;
+  steps: PlayedStep[];
+  traceFiles: string[];
+  /** Only when it was played with --video. */
+  videoFiles: string[];
+  taken: string;
+}
+
+export interface Scenario {
+  /** "<feature>/<scenario slug>": the address of its evidence too */
+  id: string;
+  feature: string;
+  file: string;
+  name: string;
+  tags: string[];
+  rule: string;
+  /** Its steps as the feature file has them, background first, numbered as the tester numbers them. */
+  steps: { n: number; text: string; kind: string; background: boolean }[];
+  /** When its tester started, while it plays. */
+  playing: string | null;
+  result: ScenarioResult | null;
+}
+
+export interface FeaturesInfo {
+  name: string;
+  run: string;
+  facts: Record<'env' | 'task' | 'agent' | 'model', string | null>;
+  dir: string;
+  within: string;
+  url: string;
+  /** The feature files, relative to the folder. */
+  files: string[];
+  scenarios: Scenario[];
+}
+
+/** A note on a scenario: on the whole of it (step null) or one step, and the trace's action selected then. */
+export interface FeatureNote {
+  id: string;
+  reviewer: string;
+  run: string;
+  env: string | null;
+  task: string | null;
+  agent: string | null;
+  model: string | null;
+  scenario: string;
+  feature: string | null;
+  step: number | null;
+  step_text: string | null;
+  person: string | null;
+  action: string | null;
+  note: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export type NewFeatureNote = Pick<FeatureNote, 'scenario' | 'feature' | 'step' | 'step_text' | 'person' | 'action' | 'note'>;

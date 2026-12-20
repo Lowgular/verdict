@@ -1,0 +1,198 @@
+/* Map VS Code-ish tokens to your dark palette */
+:host {
+  --vsc-tabbar-bg: var(--surface-2);
+  --vsc-tabbar-sep: var(--container-outline-weak);
+  --vsc-tab-fg: var(--text-high);
+  --vsc-tab-fg-inactive: color-mix(in oklab, var(--text-high) 65%, transparent);
+  --vsc-tab-active-bg: var(--surface);
+  --vsc-tab-hover-bg: color-mix(in oklab, var(--surface-2) 88%, black);
+  --vsc-active-top: var(--brand);
+  --vsc-close-hover-bg: var(--neutral);
+  --vsc-separator: color-mix(in oklab, var(--line-weak) 85%, transparent);
+
+  --vsc-tab-height: 35px;
+  --vsc-tab-radius: 6px;
+  --vsc-tab-hpad: 12px;
+  --vsc-close-size: 18px;
+
+  display: block;
+  min-inline-size: 0; /* plays nicely in flex parents */
+}
+
+/* Bar: single row, horizontal scroll like VS Code */
+.tabbar {
+  display: flex;
+  align-items: stretch;
+  background: var(--vsc-tabbar-bg);
+  border-bottom: 1px solid var(--vsc-tabbar-sep);
+  height: var(--vsc-tab-height);
+  min-height: var(--vsc-tab-height);
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  padding-left: 6px;
+  gap: 0;
+
+  /* edge fade when scrolled */
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 16px,
+    #000 calc(100% - 16px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 16px,
+    #000 calc(100% - 16px),
+    transparent 100%
+  );
+  scrollbar-gutter: stable;
+}
+
+.tabbar__spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Tab */
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding-inline: var(--vsc-tab-hpad);
+  /* Reserve close area so title doesn't jump on hover */
+  padding-right: calc(var(--vsc-tab-hpad) + var(--vsc-close-size) + 4px);
+
+  flex: 0 1 180px; /* grow when space, shrink when crowded */
+  min-width: 80px; /* VS Code gets tight when many tabs */
+  max-width: 260px;
+  overflow: hidden;
+
+  border: 0;
+  background: transparent;
+  color: var(--vsc-tab-fg-inactive);
+  cursor: pointer;
+  outline: none;
+  border-top-left-radius: var(--vsc-tab-radius);
+  border-top-right-radius: var(--vsc-tab-radius);
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+
+  /* subtle divider */
+  box-shadow:
+  /* left border */
+    1px 0 0 0 var(--vsc-separator) inset,
+    -1px 0 0 0 var(--vsc-separator) inset; /* right border */
+}
+
+.tab:hover {
+  background: var(--vsc-tab-hover-bg);
+  color: var(--vsc-tab-fg);
+}
+
+/* Active tab */
+.tab[aria-selected='true'] {
+  background: var(--vsc-tab-active-bg);
+  color: var(--vsc-tab-fg);
+  z-index: 1;
+  box-shadow: none;
+}
+.tab[aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--vsc-active-top);
+  border-top-left-radius: var(--vsc-tab-radius);
+  border-top-right-radius: var(--vsc-tab-radius);
+}
+.tab[aria-selected='true']::after {
+  /* fuse with editor surface (hide 1px seam) */
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--vsc-tab-active-bg);
+}
+
+.tab:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--brand) 40%, transparent);
+  outline-offset: -2px;
+  border-top-left-radius: var(--vsc-tab-radius);
+  border-top-right-radius: var(--vsc-tab-radius);
+}
+
+/* Title + close */
+.tab__title {
+  font-size: 12px;
+  line-height: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: left;
+  gap: 4px;
+}
+
+.tab__close {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  translate: 0 -50%;
+  width: var(--vsc-close-size);
+  height: var(--vsc-close-size);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  line-height: 1;
+  border-radius: 4px;
+  color: var(--vsc-tab-fg-inactive);
+  opacity: 0;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease,
+    opacity 0.12s ease;
+}
+.tab:hover .tab__close,
+.tab[aria-selected='true'] .tab__close {
+  opacity: 0.95;
+}
+.tab__close:hover {
+  background: var(--vsc-close-hover-bg);
+  color: var(--vsc-tab-fg);
+}
+
+/* Target only the tab bar */
+.tabbar {
+  /* Firefox */
+  scrollbar-width: thin;
+  scrollbar-color: var(--container-outline-weak) transparent;
+}
+
+/* Chromium/WebKit (Cursor, VS Code) */
+.tabbar::-webkit-scrollbar {
+  height: 2px; /* lane height */
+}
+.tabbar::-webkit-scrollbar-track {
+  background: transparent; /* invisible track */
+}
+.tabbar::-webkit-scrollbar-thumb {
+  background-color: var(--container-outline-weak); /* dark thumb */
+  border-radius: 9999px;
+  border: 2px solid transparent; /* visually ~2px line inside a 6px lane */
+  background-clip: padding-box;
+}
+/* Optional: only darken on hover */
+.tabbar:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--muted) 40%, transparent);
+}

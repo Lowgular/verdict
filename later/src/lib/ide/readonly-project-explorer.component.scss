@@ -1,0 +1,233 @@
+/* component SCSS (preferred) */
+:host {
+  display: block;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Explorer container reuses your .card look */
+.ide-explorer {
+  // height: 100%; // was auto
+  flex: 1 1 auto; /* fills .ide-left */
+  min-height: 100%; /* permits internal scroll */
+}
+
+.ide-explorer__head {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-size: 12px;
+}
+
+.ide-explorer__body {
+  min-height: 0;
+  overflow: auto;
+  padding-right: 2px; /* room for scrollbar */
+}
+
+/* Tree */
+.lg-tree,
+.lg-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+// .lg-tree > .lg-tree__item > ul {
+//   margin-top: 2px;
+// }
+
+.lg-tree ul[role='group'] {
+  margin-left: 2px;
+  padding-left: 8px;
+  border-left: 1px dashed var(--container-outline-weak);
+}
+
+.lg-tree__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.lg-tree__item.is-folder > .lg-tree__row .mono {
+  font-weight: 600;
+}
+
+.lg-tree__row:hover {
+  background: color-mix(in oklab, var(--surface-2) 94%, transparent);
+}
+
+/* Adapted for this tool: a folder's row opens and closes it (was cursor: default). */
+.lg-tree__item.is-folder > .lg-tree__row:hover {
+  cursor: pointer;
+}
+.lg-chevron {
+  transition: transform 0.12s;
+}
+.lg-tree__item.is-closed > .lg-tree__row .lg-chevron {
+  transform: rotate(-90deg);
+}
+.lg-count {
+  font-size: 11px;
+  color: var(--muted);
+  padding-right: 4px;
+}
+/* Added for this tool: a file's status as a letter (A, M, D) in place of the dot. */
+.lg-status {
+  font:
+    700 10.5px/16px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  width: 16px;
+  text-align: center;
+  border-radius: 3px;
+}
+.lg-status[data-flavor='success'] {
+  color: var(--success);
+  background: color-mix(in oklab, var(--success) 14%, var(--surface));
+}
+.lg-status[data-flavor='info'] {
+  color: var(--primary);
+  background: color-mix(in oklab, var(--primary) 12%, var(--surface));
+}
+.lg-status[data-flavor='danger'] {
+  color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 14%, var(--surface));
+}
+.lg-tree__item:has(> .lg-tree__row > .lg-tree__trail > .lg-status[data-status='deleted']) > .lg-tree__row .mono {
+  text-decoration: line-through;
+}
+
+.lg-tree__item:not(.is-folder) .lg-tree__row:hover {
+  cursor: pointer;
+}
+
+.lg-tree__item.is-active > .lg-tree__row {
+  background: color-mix(in oklab, var(--primary) 20%, var(--surface));
+  color: var(--text);
+}
+
+.lg-tree__row:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--primary) 70%, white);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+.lg-tree__row .mono {
+  flex: 1 1 auto;
+  min-width: 0; /* required for text-overflow in flex */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis; /* cut long filenames cleanly */
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.lg-tree__row .mono.bold {
+  font-weight: 900;
+  color: var(--text);
+}
+
+/* Make badges pop ONLY on active row or hover */
+.lg-tree__item.is-active .lg-badge,
+.lg-tree__row:hover .lg-badge {
+  background: color-mix(in oklab, currentColor 14%, var(--surface));
+  border-color: color-mix(in oklab, currentColor 40%, transparent);
+}
+
+/* If you ever want a row to always be high-contrast, opt-in: */
+.lg-tree__trail[data-strong='1'] .lg-badge {
+  background: color-mix(in oklab, currentColor 18%, var(--surface));
+  border-color: color-mix(in oklab, currentColor 48%, transparent);
+}
+
+/* Right-side trail: hugs the far edge, never shrinks */
+.lg-tree__trail {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  opacity: 0.9;
+}
+.lg-tree__row:hover .lg-tree__trail,
+.lg-tree__item.is-active .lg-tree__trail {
+  opacity: 1;
+}
+
+/* Tiny status dot (diagnostics/severity) */
+.lg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  display: inline-block;
+}
+.lg-dot[data-flavor='danger'] {
+  background: var(--danger);
+}
+.lg-dot[data-flavor='warn'] {
+  background: var(--warning);
+}
+.lg-dot[data-flavor='info'] {
+  background: var(--primary);
+}
+.lg-dot[data-flavor='success'] {
+  background: var(--success);
+}
+
+.lg-badge {
+  display: inline-block;
+  font:
+    700 11px/18px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  padding: 0 6px;
+  border-radius: 9999px;
+  border: 1px solid var(--container-outline-weak);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.lg-badge.plain {
+  padding: 0;
+  border: none;
+  background: none !important;
+  min-width: 10px !important;
+}
+.lg-badge.is-letter,
+.lg-badge.is-num {
+  min-width: 20px;
+  text-align: center;
+}
+
+.lg-badge[data-flavor='warning'] {
+  color: var(--warning);
+  border-color: color-mix(in oklab, var(--warning) 40%, transparent);
+  background-color: color-mix(in oklab, var(--warning) 14%, var(--surface));
+}
+.lg-badge[data-flavor='success'] {
+  color: var(--success);
+  border-color: color-mix(in oklab, var(--success) 40%, transparent);
+  background-color: color-mix(in oklab, var(--success) 14%, var(--surface));
+}
+.lg-badge[data-flavor='danger'] {
+  color: var(--danger);
+  border-color: color-mix(in oklab, var(--danger) 40%, transparent);
+  background-color: color-mix(in oklab, var(--danger) 14%, var(--surface));
+}
+.lg-badge[data-flavor='info'] {
+  color: var(--info);
+  border-color: color-mix(in oklab, var(--info) 40%, transparent);
+  background-color: color-mix(in oklab, var(--info) 14%, var(--surface));
+}
+.lg-badge[data-flavor='neutral'] {
+  color: var(--neutral);
+  border-color: color-mix(in oklab, var(--neutral) 40%, transparent);
+  background-color: color-mix(in oklab, var(--neutral) 14%, var(--surface));
+}

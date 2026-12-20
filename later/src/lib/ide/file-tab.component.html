@@ -1,0 +1,53 @@
+<!-- lg-file-tab.component.html (mock template) -->
+<div class="tabbar"
+     role="tablist"
+     aria-label="Open editors">
+  @for(tab of tabs(); track $index) {
+  <button class="tab"
+          role="tab"
+          [attr.title]="tab"
+          [attr.aria-selected]="activeTab() === tab"
+          [attr.tabindex]="activeTab() === tab ? '0' : '-1'"
+          (click)="onTabClicked(tab)">
+    <span class="tab__title">
+      <div class="lg-ico"
+           [innerHTML]="tab | fileExtension">
+      </div>{{tab | fileName}}
+    </span>
+    <span class="tab__close"
+          aria-hidden="true"
+          (click)="onCloseTabClicked($event, tab)">✕</span>
+  </button>
+  }
+
+
+  <!-- <button class="tab"
+          role="tab"
+          aria-selected="false"
+          tabindex="-1">
+    <span class="tab__title">README.md</span>
+    <span class="tab__close"
+          aria-hidden="true">✕</span>
+  </button>
+
+  <button class="tab is-active"
+          role="tab"
+          aria-selected="false"
+          tabindex="-1">
+    <span class="tab__title">products.service.ts</span>
+    <span class="tab__close"
+          aria-hidden="true">✕</span>
+  </button>
+
+  <button class="tab"
+          role="tab"
+          aria-selected="false"
+          tabindex="-1">
+    <span class="tab__title">styles.css</span>
+    <span class="tab__close"
+          aria-hidden="true">✕</span>
+  </button> -->
+
+  <div class="tabbar__spacer"
+       aria-hidden="true"></div>
+</div>

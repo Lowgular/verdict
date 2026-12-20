@@ -1,0 +1,68 @@
+<section class="ide-shell"
+         aria-label="Editor layout">
+
+  <div class="ide-layout"
+       #ideRootEl>
+    @if(layout().left) {
+    <aside id="ide-left"
+           class="ide-pane ide-left"
+           aria-label="Left panel">
+      <ng-content select="[left]"></ng-content>
+    </aside>
+
+    <div class="gutter-x"
+         role="separator"
+         aria-orientation="horizontal"
+         aria-controls="ide-left"
+         data-side="left"
+         tabindex="0"
+         lgResize
+         [ide]="ideRootEl"
+         aria-variable="--left-w"
+         aria-min="12"
+         aria-max="48"></div>
+    }
+    <main class="ide-center"
+          [class.has-bottom]="layout().bottom"
+          aria-label="Main center"
+          #centerEl>
+      <section class="ide-top"
+               id="ide-top"
+               aria-label="Top">
+        <ng-content select="[top]"></ng-content>
+      </section>
+
+      @if(layout().bottom) {
+      <div class="gutter-y"
+           lgResize
+           [ide]="centerEl"
+           aria-orientation="vertical"
+           aria-edge="top"
+           aria-variable="--editor-h"
+           aria-min="25"
+           aria-max="85"></div>
+      <section class="ide-bottom"
+               id="ide-bottom"
+               aria-label="Bottom">
+        <ng-content select="[bottom]"></ng-content>
+      </section>
+      }
+    </main>
+    @if(layout().right) {
+    <div class="gutter-x"
+         lgResize
+         [ide]="ideRootEl"
+         aria-orientation="horizontal"
+         aria-edge="right"
+         aria-variable="--right-w"
+         aria-min="12"
+         aria-max="48"></div>
+
+    <aside id="ide-right"
+           class="ide-pane ide-right"
+           aria-label="Right panel">
+      <ng-content select="[right]"></ng-content>
+    </aside>
+    }
+  </div>
+</section>

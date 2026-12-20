@@ -1,0 +1,39 @@
+{
+  "name": "verdict",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Review any change to an app the way you would, and keep your review so it can become a judge. This slice: the UI, photographed in the states you describe, with notes pinned on the pictures.",
+  "type": "module",
+  "bin": {
+    "verdict": "bin/cli.mjs"
+  },
+  "scripts": {
+    "build": "ng build",
+    "ng": "ng",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@angular/common": "19.2.2",
+    "@angular/compiler": "19.2.2",
+    "@angular/core": "19.2.2",
+    "@angular/platform-browser": "19.2.2",
+    "@angular/router": "19.2.2",
+    "@playwright/mcp": "0.0.88",
+    "marked": "^15.0.0",
+    "monaco-editor": "^0.52.2",
+    "playwright": "1.65.2",
+    "rxjs": "7.8.1",
+    "tslib": "^2.3.0",
+    "web-tree-sitter": "^0.27.3",
+    "zone.js": "0.15.0"
+  },
+  "devDependencies": {
+    "@angular/build": "~19.2.0",
+    "@angular/cli": "~19.2.0",
+    "@angular/compiler-cli": "19.2.2",
+    "typescript": "5.7.3"
+  }
+}

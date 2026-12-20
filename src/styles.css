@@ -473,3 +473,5 @@ rv-ui { display: block; height: 100%; }
 .vsc .table th, .vsc .table td { border-bottom-color: var(--v-border); }
 .vsc .table tr.click:hover, .vsc .table tr.click:focus-visible { background: var(--v-hover); }
 .vsc .empty { background: var(--v-side); border-color: var(--v-border); color: var(--v-text); }
+.ex-link { font-size: 12px; width: 14px; text-align: center; flex: 0 0 auto; color: var(--v-link); opacity: 0.85; cursor: help; }
+.ex-modes button:disabled { opacity: 0.6; cursor: default; }

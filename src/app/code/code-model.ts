@@ -65,3 +65,8 @@ export const samePlace = (a: Pointer, b: Pointer) =>
 
 /** "a/b/c.go" -> "/a/b/c.go", each part encoded: the address of a file in the code view. */
 export const fileUrl = (path: string) => '/' + path.split('/').map(encodeURIComponent).join('/');
+
+/** A file one import away from the change: the changed files it imports (uses), and those that import it (usedBy). */
+export interface Related { path: string; uses: string[]; usedBy: string[] }
+/** GET /api/code/related */
+export interface RelatedInfo { ready: boolean; related?: Related[]; many?: { path: string; importers: number }[]; error?: string }

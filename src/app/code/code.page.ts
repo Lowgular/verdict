@@ -44,7 +44,7 @@ const NOTES_OPEN = 'verdict.code.notes';
           <rv-activity current="code" [sideOpen]="explorerOpen()" [theme]="state.theme()" [reviewer]="state.config()?.reviewer ?? ''"
                        (toggleSide)="explorerOpen.set(!explorerOpen())" (switchTheme)="state.switchTheme()" />
           @if (explorerOpen()) {
-            <rv-explorer class="vsc-side" [paths]="state.info()!.paths" [status]="state.status()" [notes]="state.noteCount()"
+            <rv-explorer class="vsc-side" [paths]="state.info()!.paths" [status]="state.status()" [notes]="state.noteCount()" [related]="state.related()"
                          [current]="path()" [root_name]="rootName()" (open)="go($event)" />
             <div class="vsc-sash" (pointerdown)="drag($event, 'left')"></div>
           } @else { <span></span><span></span> }

@@ -160,3 +160,37 @@ test('view code: the run\'s code, a file, a pointer and a note, from anywhere in
     child.kill();
   }
 });
+
+test('Changed + 1: what the changed files import, and what imports them — scripts by path, alias and package; Go by what is used', async () => {
+  const { relatedFiles } = await import('../server/code/related.mjs');
+  const dir = tmp();
+  const co = path.join(dir, 'checkout');
+  const files = {
+    'web/tsconfig.json': '{ "compilerOptions": { "baseUrl": "./src", // comment\n "paths": { "redux/*": ["packages/redux/src/*"], } } }',
+    'web/src/components/card.tsx': "import {Button} from 'components/button';\nimport {save} from 'redux/actions';\nimport {Post} from '@app/types/posts';\nimport React from 'react';\nexport const Card = () => null;",
+    'web/src/components/button.tsx': 'export const Button = () => null;',
+    'web/src/packages/redux/src/actions.ts': 'export const save = 1;',
+    'web/src/pages/page.tsx': "import {Card} from '../components/card';",
+    'web/src/pages/other.tsx': "import {Button} from 'components/button';",
+    'types/package.json': '{ "name": "@app/types" }',
+    'types/src/posts.ts': 'export type Post = {};',
+    'server/go.mod': 'module example.com/server\n',
+    'server/app/list.go': 'package app\n\nfunc OldThing() {}\n\nfunc NewThing() {}\n',
+    'server/api/handler.go': 'package api\n\nimport (\n\t"fmt"\n\t"example.com/server/app"\n)\n\nfunc H() { app.NewThing(); fmt.Println() }\n',
+    'server/api/old.go': 'package api\n\nimport "example.com/server/app"\n\nfunc O() { app.OldThing() }\n',
+  };
+  for (const [p, t] of Object.entries(files)) write(path.join(co, p), t);
+  git(co, 'init', '-q'); git(co, 'add', '-A'); git(co, 'commit', '-qm', 'base'); git(co, 'tag', 'start');
+  write(path.join(co, 'web/src/components/card.tsx'), files['web/src/components/card.tsx'] + '\n// changed');
+  write(path.join(co, 'server/app/list.go'), 'package app\n\nfunc OldThing() {}\n\nfunc NewThing() { println("changed") }\n');
+  const all = Object.keys(files);
+  const { related } = await relatedFiles(co, all, ['web/src/components/card.tsx', 'server/app/list.go'], { base: 'start' });
+  const of = Object.fromEntries(related.map((r) => [r.path, { uses: r.uses, usedBy: r.usedBy }]));
+  assert.deepEqual(of['web/src/components/button.tsx'], { uses: [], usedBy: ['web/src/components/card.tsx'] }, 'imported by the changed file, through baseUrl');
+  assert.deepEqual(of['web/src/packages/redux/src/actions.ts']?.usedBy, ['web/src/components/card.tsx'], 'through the tsconfig paths');
+  assert.deepEqual(of['types/src/posts.ts']?.usedBy, ['web/src/components/card.tsx'], 'a package of the repository, by its name');
+  assert.deepEqual(of['web/src/pages/page.tsx'], { uses: ['web/src/components/card.tsx'], usedBy: [] }, 'imports the changed file, by a relative path');
+  assert.equal(of['web/src/pages/other.tsx'], undefined, 'imports something else');
+  assert.deepEqual(of['server/api/handler.go'], { uses: ['server/app/list.go'], usedBy: [] }, 'uses what changed in the Go file');
+  assert.equal(of['server/api/old.go'], undefined, 'imports the package, but uses only what did not change');
+});

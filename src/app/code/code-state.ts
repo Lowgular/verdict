@@ -1,7 +1,7 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { Api } from '../data/api';
 import { Config } from '../data/model';
-import { CodeFile, CodeInfo, CodeNote, NewCodeNote, Pointer, Status } from './code-model';
+import { CodeFile, CodeInfo, CodeNote, NewCodeNote, Pointer, Related, Status } from './code-model';
 
 /** What the reviewer has pointed at and not noted yet: in which file, the node, and the larger ones around it. */
 export interface Picked { path: string; list: Pointer[]; at: number }
@@ -53,7 +53,20 @@ export class CodeState {
     if (p) this.picked.set({ ...p, at: Math.min(Math.max(p.at + by, 0), p.list.length - 1) });
   }
 
+  /** "Changed + 1": path -> what links it to the change; null while the server works it out. */
+  readonly related = signal<Map<string, Related> | null>(null);
+  private async loadRelated() {
+    for (let i = 0; i < 120; i++) {
+      try {
+        const r = await this.api.getRelated();
+        if (r.ready) { this.related.set(new Map((r.related ?? []).map((x) => [x.path, x]))); return; }
+      } catch { /* asked again */ }
+      await new Promise((done) => setTimeout(done, 2000));
+    }
+  }
+
   async load() {
+    void this.loadRelated();
     try {
       const [config, info] = await Promise.all([this.api.getConfig(), this.api.getCode()]);
       try { this.notes.set(await this.api.listCodeNotes()); this.notesReadable.set(true); }

@@ -159,8 +159,13 @@ and is remembered). Run it anywhere in a run (the nearest folder with a `run.jso
 `<run>/checkout`, compared with its tag `start`, where the agent began; nothing is generated first, and nothing
 is written into the checkout.
 
-- **Explorer** (left): the changed files (git's colours and A / M / D), or every file of the checkout (a file
-  is read only when it is opened); a filter finds a file by path; folders with one folder in them are one
+- **Explorer** (left): the changed files (git's colours and A / M / D); **Changed + 1**, the default — those
+  and the files one import away: what imports a changed file (←) and what a changed file imports (→), the
+  tooltip says which; or every file of the checkout (a file is read only when it is opened). Changed + 1 is
+  found by searching the files, for any language: TypeScript and JavaScript by relative path, the tsconfig's
+  `baseUrl` and `paths`, and the repository's own packages by name; SCSS and CSS by `@import`/`@use`; Go by
+  package (from `go.mod`), counting only files that use what the change declares or touches (`app.NewThing`,
+  `.Method(`), not every file of a package. It is worked out once, in the background, when the server starts; a filter finds a file by path; folders with one folder in them are one
   row; a file or folder with notes says how many.
 - **Editor**: tabs, breadcrumbs, and the open file — a modified file as a diff (only the changes and a few
   lines around them; the editor actions show the whole file, or put the sides one under the other); an added

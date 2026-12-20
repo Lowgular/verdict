@@ -11,6 +11,7 @@ import { createNotesStore, NotesError } from './notes/index.mjs';
 import { CODE, FEATURES } from './notes/model.mjs';
 import { CodeError, openSnapshot } from './code/snapshot.mjs';
 import { pointAt } from './code/nodes.mjs';
+import { relatedFiles } from './code/related.mjs';
 import { featureFiles, readScenarios, resolveFeaturesDir } from './features.mjs';
 import { TRACE_VIEWER } from '../artifacts/browser.mjs';
 import { makeBaseline, readScreens, restoreBaseline } from './pictures.mjs';
@@ -111,6 +112,13 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
   if (view === 'code' || ALL) {
     code = codePlaces(folder, { checkout, base });
     try { snapshot = await openSnapshot(code.checkout, code.base); } catch (e) { if (!ALL) throw e; }
+    if (snapshot) {
+      // "Changed + 1", worked out once in the background: the page asks for it until it is there
+      const t = snapshot.tree();
+      code.related = null;
+      relatedFiles(snapshot.checkout, t.paths, t.changed.map((c) => c.path), { base: snapshot.sha, added: new Set(t.changed.filter((c) => c.status === 'A').map((c) => c.path)) })
+        .then((r) => { code.related = r; }, (e) => { code.related = { related: [], many: [], error: e.message }; });
+    }
     if (snapshot) {
       has.code = true;
       if (config.notesStore === 'file') fs.mkdirSync(path.dirname(code.notesFile), { recursive: true });
@@ -222,6 +230,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
    *   GET  /api/code            the run, the base, every path and the changed ones
    *   GET  /api/code/file?path= both texts of one path
    *   POST /api/code/point      { path, side, from_line, from_char, to_line, to_char } -> the node that selection means
+   *   GET  /api/code/related    the files one import away from the changed ones ({ ready: false } while worked out)
    */
   async function codeApi(req, res, parts, only) {
     if (parts.length === 0) {
@@ -231,6 +240,10 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     if (parts.length === 1 && parts[0] === 'file') {
       only('GET');
       return send(res, 200, await snapshot.file(new URL(req.url, 'http://127.0.0.1').searchParams.get('path') ?? ''));
+    }
+    if (parts.length === 1 && parts[0] === 'related') {
+      only('GET');
+      return send(res, 200, code.related ? { ready: true, ...code.related } : { ready: false });
     }
     if (parts.length === 1 && parts[0] === 'point') {
       only('POST');

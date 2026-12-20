@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { Config, Folder, NewNote, Note, NotePatch, Screen } from './model';
-import { CodeFile, CodeInfo, CodeNote, NewCodeNote, Pointed, Side } from '../code/code-model';
+import { CodeFile, CodeInfo, CodeNote, NewCodeNote, Pointed, RelatedInfo, Side } from '../code/code-model';
 import { FeatureNote, FeaturesInfo, NewFeatureNote } from '../features/features-model';
 
 /** The one door to the local server (server/server.mjs). Where the notes themselves are kept is its business. */
@@ -57,6 +57,10 @@ export class Api {
   // ---- the code view (view code) ----
   getCode(): Promise<CodeInfo> {
     return this.json('/api/code');
+  }
+  /** The files one import away from the changed ones; ready is false while the server is still working them out. */
+  getRelated(): Promise<RelatedInfo> {
+    return this.json('/api/code/related');
   }
   getCodeFile(path: string): Promise<CodeFile> {
     return this.json(`/api/code/file?path=${encodeURIComponent(path)}`);

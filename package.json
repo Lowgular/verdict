@@ -2,6 +2,7 @@
   "name": "verdict",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Review any change to an app the way you would, and keep your review so it can become a judge. This slice: the UI, photographed in the states you describe, with notes pinned on the pictures.",
   "type": "module",
   "bin": {

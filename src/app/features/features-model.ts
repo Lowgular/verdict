@@ -72,9 +72,23 @@ export interface FeatureNote {
   action: string | null;
   /** The action's place inside its step's group, 1 = the first. */
   ordinal?: number | null;
+  /** A pin on the step's picture, in percent of it. */
+  x?: number | null;
+  y?: number | null;
   note: string;
   created_at?: string;
   updated_at?: string;
 }
 
-export type NewFeatureNote = Pick<FeatureNote, 'scenario' | 'feature' | 'step' | 'step_text' | 'person' | 'action' | 'ordinal' | 'note'>;
+export type NewFeatureNote = Pick<FeatureNote, 'scenario' | 'feature' | 'step' | 'step_text' | 'person' | 'action' | 'ordinal' | 'x' | 'y' | 'note'>;
+
+/** A person's trace as the player shows it (GET /api/features/trace). Times in ms from the recording's start. */
+export interface TraceAction { title: string; method: string; start: number; end: number; error: string | null; box: { x: number; y: number; width: number; height: number } | null }
+export interface TraceStep { n: number | null; mark: string | null; title: string; start: number; end: number; actions: TraceAction[] }
+export interface TraceFrame { t: number; src: string; w: number; h: number }
+export interface TraceRequest { t: number | null; method: string; url: string; status: number; type: string; size: number; ms: number; failed: string | null }
+export interface TraceConsole { t: number | null; type: string; text: string; where: string }
+export interface TraceModel {
+  viewport: { width: number; height: number }; duration: number;
+  steps: TraceStep[]; loose: TraceAction[]; frames: TraceFrame[]; network: TraceRequest[]; console: TraceConsole[];
+}

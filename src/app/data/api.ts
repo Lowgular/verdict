@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { Config, Folder, NewNote, Note, NotePatch, Screen } from './model';
 import { CodeFile, CodeInfo, CodeNote, NewCodeNote, Pointed, RelatedInfo, Side } from '../code/code-model';
-import { FeatureNote, FeaturesInfo, NewFeatureNote } from '../features/features-model';
+import { FeatureNote, FeaturesInfo, NewFeatureNote, TraceModel } from '../features/features-model';
 
 /** The one door to the local server (server/server.mjs). Where the notes themselves are kept is its business. */
 @Injectable({ providedIn: 'root' })
@@ -82,6 +82,12 @@ export class Api {
   // ---- the features view (view features) ----
   getFeatures(): Promise<FeaturesInfo> {
     return this.json('/api/features');
+  }
+  getTrace(scenario: string, person: string): Promise<TraceModel> {
+    return this.json(`/api/features/trace?scenario=${encodeURIComponent(scenario)}&person=${encodeURIComponent(person)}`);
+  }
+  traceFile(scenario: string, person: string, entry: string): string {
+    return `/api/features/trace/file?scenario=${encodeURIComponent(scenario)}&person=${encodeURIComponent(person)}&entry=${encodeURIComponent(entry)}`;
   }
   async listFeatureNotes(): Promise<FeatureNote[]> {
     return (await this.json<{ notes: FeatureNote[] }>('/api/notes/features')).notes;

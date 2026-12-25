@@ -128,6 +128,14 @@ const scenarioId = (v) => {
 };
 const shortText = (v, max) => (typeof v === 'string' && v.trim() ? v.slice(0, max) : null);
 
+/** A pin on the step's picture: x and y in percent of it, both or neither. */
+function pinOf(input) {
+  if (input.x == null && input.y == null) return { x: null, y: null };
+  const x = Number(input.x), y = Number(input.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) throw new NotesError(400, 'A note\'s pin is x and y from 0 to 100, or none');
+  return { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
+}
+
 export function cleanNewFeature(input) {
   if (!isObject(input)) throw new NotesError(400, 'Expected a note: a JSON object');
   const step = input.step == null || input.step === '' ? null : Number(input.step);
@@ -139,6 +147,7 @@ export function cleanNewFeature(input) {
     person: shortText(input.person, 120),
     action: shortText(input.action, 500),
     ordinal: input.ordinal == null || input.ordinal === '' ? null : (() => { const o = Number(input.ordinal); if (!Number.isInteger(o) || o < 1) throw new NotesError(400, 'A note\'s ordinal is a whole number from 1, or none'); return o; })(),
+    ...pinOf(input),
     note: words(input.note),
   };
 }

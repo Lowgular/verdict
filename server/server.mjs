@@ -14,6 +14,7 @@ import { pointAt } from './code/nodes.mjs';
 import { relatedFiles } from './code/related.mjs';
 import { featureFiles, readScenarios, resolveFeaturesDir } from './features.mjs';
 import { TRACE_VIEWER } from '../artifacts/browser.mjs';
+import { traceEntry, traceModel } from './trace.mjs';
 import { makeBaseline, readScreens, restoreBaseline } from './pictures.mjs';
 import { publishBaseline, sourceOf, unpublishBaseline } from './source.mjs';
 import { isName } from './prompts.mjs';
@@ -290,6 +291,25 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
         name: NAME, run: folder.run, facts: folder.facts, dir: featuresDir, within: folder.runDir ? path.relative(folder.runDir, featuresDir) : '',
         url: readSettings(featuresDir).url, files: featureFiles(featuresDir), scenarios,
       });
+    }
+    // /api/features/trace?scenario=&person=: a person's trace as the player shows it (steps, actions, film,
+    // requests, console); /api/features/trace/file?…&entry=: one file of it (a film frame)
+    if (parts[0] === 'trace' && parts.length <= 2) {
+      only('GET');
+      const q = new URL(req.url, 'http://127.0.0.1').searchParams;
+      const s = readScenarios(featuresDir).find((x) => x.id === q.get('scenario'));
+      const person = q.get('person') ?? '';
+      if (!s || !/^[\w.-]+$/.test(person)) throw new HttpError(404, 'Not found');
+      const zip = path.join(s.dir, 'trace', `${person}.zip`);
+      if (!fs.existsSync(zip)) throw new HttpError(404, 'No such trace');
+      if (parts.length === 1) return send(res, 200, traceModel(zip));
+      if (parts[1] !== 'file') throw new HttpError(404, 'Not found');
+      const name = q.get('entry') ?? '';
+      const bytes = traceEntry(zip, name);
+      if (!bytes) throw new HttpError(404, 'Not found');
+      const type = name.endsWith('.jpeg') || name.endsWith('.jpg') ? 'image/jpeg' : name.endsWith('.png') ? 'image/png' : 'application/octet-stream';
+      res.writeHead(200, { 'content-type': type, 'content-length': bytes.length, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
+      return res.end(bytes);
     }
     throw new HttpError(404, 'Not found');
   }

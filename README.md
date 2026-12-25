@@ -171,21 +171,26 @@ can read files, which its brief forbids for `.verdict/.env*`.
 The feature review, in the same editor layout as `view code`. Run it in the features folder, or anywhere above
 it with a `tests/features`.
 
-- **Testing** (left), as VS Code's Testing view: the feature files (and their folders), each with its scenarios
-  under it, every line marked passed, failed, blocked or not played, and a file with how many passed.
+- **Testing** (left, folded until the activity bar opens it), as VS Code's Testing view: the feature files (and
+  their folders), each with its scenarios under it, every line marked passed, failed, blocked or not played.
 - It is a report: it shows what `artifacts features` left, and plays nothing itself; it reads the folder again
   when the page comes back into view.
-- **The scenario**: its verdict, tags and the tester's summary; its steps, each with the tester's verdict, what
-  it saw, whose step it was and its frame (a frame opens large); and under them **Trace** — Playwright's own
-  trace viewer, of the Playwright the testers record with, one person at a time: every action, the page before
-  and after it, the film strip, console, network, errors. The tester puts each step's actions in a group of
-  their own (`08 · And keith.ryan, in another browser, sees nothing of it`), so a step selects its part of the
-  trace. **Video** is a second tab, when the scenario was played with `--video`.
-- **Notes** (right, `⌥⌘B` or the button at the top right): clicking a step in the tree starts a note on it —
-  and when an action of the trace is selected while you write, the note takes it too (`Click
-  locator('#post_textbox')`); `+` starts one on the scenario as a whole. The scenario's notes are listed there;
-  one leads back to its step, its person's trace and its action. A step and a scenario with notes say how many.
-  Notes go to the table `feature_notes` (`supabase/schema.sql`), or to the features folder's `notes.json`.
+- **The player**: the scenario's verdict and its steps down the side, each read in full (a data table as a
+  table), the one you are on with whose browser it was and what the tester saw; its picture as large as it fits
+  (the frame the tester took, else the film's last frame of the step). `◀ ▶` (`← →`) go from step to step,
+  switching to the right person's browser by themselves; **Step into** (`↓`) walks the step's actions one by one,
+  as a debugger does, each shown by the film frame just after it with what it acted on outlined; **Step out**
+  (`↑`, `Esc`). **Play** (`Space`) moves on every few seconds. The **film** (`T`, the clock at the top right) is a
+  strip of frames on top, folded by default; a frame shows that moment. **Network** and **Console**, under the
+  picture, are folded with their counts (and how many failed): the requests and messages of the step (or the
+  action) you are on, or of the whole run. All of it is read from the trace (`trace/<person>.zip`) on the
+  server: no page snapshots are rendered; the link at the top right opens the whole trace in Playwright's own
+  viewer for those. The address is the spot: `?person=&step=&action=`.
+- **Notes** (right, `⌥⌘B` or the button at the top right): click the picture to pin a note to that point of
+  the step, or of the action when stepped into; `+` writes one without a pin. A note remembers its person,
+  step, action and point, shows its pin on the picture, and clicking it brings you back there. A step and a
+  scenario with notes say how many. Notes go to the table `feature_notes` (`supabase/schema.sql`), or to the
+  features folder's `notes.json`.
 
 ### `verdict view [--port <n>]`
 

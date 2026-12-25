@@ -141,7 +141,7 @@ test('a note on a scenario: on a step or on the whole of it, with the trace acti
   const store = new FileNotesStore({ dir, file: path.join(dir, 'notes.json'), run: 'r', facts: { env: 'e', task: 't', agent: 'a', model: 'm' }, reviewer: 'me', model: FEATURES });
   const on = { scenario: 'list/a-draft-is-private', feature: 'list.feature', step: 5, step_text: 'When I send "/todo Release 2.0"', person: 'user-1', action: "Click locator('#post_textbox')" };
   const n = await store.create({ ...on, note: 'the card appears at once ' });
-  assert.deepEqual({ ...n, id: 'x', created_at: 'c', updated_at: 'u' }, { id: 'x', reviewer: 'me', run: 'r', env: 'e', task: 't', agent: 'a', model: 'm', ...on, ordinal: null, note: 'the card appears at once ', created_at: 'c', updated_at: 'u' });
+  assert.deepEqual({ ...n, id: 'x', created_at: 'c', updated_at: 'u' }, { id: 'x', reviewer: 'me', run: 'r', env: 'e', task: 't', agent: 'a', model: 'm', ...on, ordinal: null, x: null, y: null, note: 'the card appears at once ', created_at: 'c', updated_at: 'u' });
   const whole = await store.create({ scenario: 'list/a-draft-is-private', step: null, step_text: 'ignored without a step', note: 'slow overall' });
   assert.deepEqual([whole.step, whole.step_text, whole.person, whole.action], [null, null, null, null]);
   for (const bad of [{ scenario: '../x' }, { scenario: '' }, { step: 0 }, { step: 1.5 }, { note: ' ' }]) {

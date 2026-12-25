@@ -102,6 +102,9 @@ create table public.feature_notes (
   action text,
   -- the action's place inside its step's group; an older table: alter table public.feature_notes add column ordinal integer;
   ordinal integer check (ordinal is null or ordinal >= 1),
+  -- a pin on the step's picture, in percent; an older table: alter table public.feature_notes add column x real, add column y real;
+  x real check (x is null or (x >= 0 and x <= 100)),
+  y real check (y is null or (y >= 0 and y <= 100)),
   note text not null check (length(btrim(note)) > 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

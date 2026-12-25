@@ -6,6 +6,7 @@
 import path from 'node:path';
 import { ARTIFACTS_UI_HELP, artifactsUi } from '../artifacts/ui.mjs';
 import { ARTIFACTS_FEATURES_HELP, artifactsFeatures } from '../artifacts/features.mjs';
+import { FEATURES_SYNC_HELP } from '../artifacts/sync.mjs';
 import { parseArgs } from '../server/args.mjs';
 import { DEFAULT_PORT, NAME, readConfig, ROOT, usageError, VERSION } from '../server/config.mjs';
 
@@ -17,6 +18,7 @@ Usage:
   ${NAME} artifacts ui [--url <address>] [<screenshot id>…] [--parallel <n>] [--model <model>] [--dry-run]
   ${NAME} artifacts features [--url <address>] [<feature | scenario>…] [--tag <tag>] [--pending | --unplayed | --stale] [--parallel <n>] [--model <model>] [--dry-run]
   ${NAME} features status [--files]
+  ${NAME} features sync [--from <ref>] [--to <ref>] [--model <model>] [--dry-run]
   ${NAME} view [--port <n>]
   ${NAME} view ui [--port <n>]
   ${NAME} view code [--port <n>] [--checkout <folder>] [--base <ref>]
@@ -31,6 +33,13 @@ ${ARTIFACTS_UI_HELP}
 
 artifacts features
 ${ARTIFACTS_FEATURES_HELP}
+
+features status
+  Every scenario: not played, fresh, or stale (its words, its app.md or a file it covers changed since its
+  run), and the results whose scenario is gone. Exit 1 when something is to play or to clean up.
+
+features sync
+${FEATURES_SYNC_HELP}
 
 view
   One window for a run's whole review, as an editor lays it out: the code (Explorer), the scenarios (Testing)
@@ -161,6 +170,8 @@ if (!command || ['--help', '-h', 'help'].includes(command) || all.includes('--he
   artifactsUi(args).then((code) => process.exit(code ?? 0), failed);
 } else if (command === 'artifacts' && kind === 'features') {
   artifactsFeatures(args).then((code) => process.exit(code ?? 0), failed);
+} else if (command === 'features' && kind === 'sync') {
+  import('../artifacts/sync.mjs').then((m) => m.featuresSync(args)).then((code) => process.exit(code ?? 0), failed);
 } else if (command === 'features' && kind === 'status') {
   import('../server/status.mjs').then((m) => m.featuresStatus(args)).then((code) => process.exit(code ?? 0), failed);
 } else if (command === 'view' && (kind === 'ui' || kind === 'code' || kind === 'features')) {

@@ -166,6 +166,17 @@ value goes, in a step (`When the staff logs in as "$ACP_LOGIN$" with "$ACP_PASSW
 
 It keeps values out of the tester's context and out of the evidence; it is not a sandbox: the tester's shell
 can read files, which its brief forbids for `.verdict/.env*`.
+### What a change needs: `verdict features sync`
+
+The daily loop: `verdict features sync` reads the change since the last sync (`--from <ref>`, `--to <ref>` for
+another range; the end of the last one is kept in `.verdict/last-sync`) and the feature files, and one agent
+proposes, like test coverage for behaviour a person sees: a scenario to **add** where nothing covers a new
+behaviour (written out, in the style of its file), an **edit** where the app now does otherwise, a **removal**
+where a behaviour is gone, and the scenarios that **cover** the change as they are. It changes nothing in the
+repo; the proposals go to `.verdict/sync/<time>/proposals.md`. Take what you agree with into the feature files,
+then `verdict artifacts features --pending` plays only those (a new or edited scenario is not played or stale)
+and the viewer shows them.
+
 ### `verdict view features [--port <n>]`
 
 The feature review, in the same editor layout as `view code`. Run it in the features folder, anywhere above it

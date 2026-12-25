@@ -33,6 +33,8 @@ export type NotePatch = Partial<Pick<Note, 'picture' | 'x' | 'y' | 'note'>>;
 export interface Config {
   reviewer: string;
   notes: 'file' | 'supabase';
+  /** Where the feature notes are kept, when in a file: notes.json, or .verdict/notes.json at a repository's root. */
+  notesFile?: string;
   /** What the server shows: the pictures of a folder (view ui) or the code of a run (view code). */
   view: 'ui' | 'code' | 'features' | 'all';
   /** What this server shows: one of them, or (view all) every one the run has. */

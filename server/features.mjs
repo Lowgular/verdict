@@ -83,13 +83,17 @@ const featureFilesExist = (d) => { try { return fs.statSync(d).isDirectory() && 
 
 /**
  * The folder the feature files are in: the one given (or the current one) when it has *.feature files,
- * else its tests/features or features. null when none has.
+ * else its tests/features or features, else the folder itself when feature files lie anywhere under it (a
+ * repository's root, with each page's e2e/ folder). null when none has.
  */
 export function resolveFeaturesDir(from = process.cwd()) {
   const has = (d) => { try { return fs.readdirSync(d).some((f) => f.endsWith('.feature')); } catch { return false; } };
   for (const d of [from, path.join(from, 'tests', 'features'), path.join(from, 'features')]) if (has(d) || (d !== from && featureFilesExist(d))) return fs.realpathSync(d);
-  return null;
+  return featureFilesExist(from) ? fs.realpathSync(from) : null;
 }
+
+/** Folders never searched for feature files: dependencies and what builds leave. */
+const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', 'out', 'target', 'vendor', 'storybook-static']);
 
 /** The feature files of a folder and of the folders in it, relative to it ("list.feature", "admin/roles.feature"). */
 export function featureFiles(dir) {
@@ -98,7 +102,7 @@ export function featureFiles(dir) {
     let entries = [];
     try { entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { return; }
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+      if (e.name.startsWith('.') || SKIP.has(e.name)) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) walk(r);
       else if (e.name.endsWith('.feature')) out.push(r);

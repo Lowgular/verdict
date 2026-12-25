@@ -168,8 +168,11 @@ It keeps values out of the tester's context and out of the evidence; it is not a
 can read files, which its brief forbids for `.verdict/.env*`.
 ### `verdict view features [--port <n>]`
 
-The feature review, in the same editor layout as `view code`. Run it in the features folder, or anywhere above
-it with a `tests/features`.
+The feature review, in the same editor layout as `view code`. Run it in the features folder, anywhere above it
+with a `tests/features`, or at a repository's root: then every `.feature` under it is listed (each page's
+`e2e/` folder, say; `node_modules`, `dist`, `build` and the like are skipped), folder chains joined in one row as
+VS Code's compact folders, each scenario with the run its tester left next to its feature file. Notes taken there
+go to `.verdict/notes.json`.
 
 - **Testing** (left, folded until the activity bar opens it), as VS Code's Testing view: the feature files (and
   their folders), each with its scenarios under it, every line marked passed, failed, blocked or not played.

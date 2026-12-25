@@ -93,7 +93,10 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
   /** What this server shows, and where each kind of note is kept. */
   const has = { ui: false, code: false, features: false };
   const stores = {};
-  let snapshot = null, code = null, featuresDir = null, uiDir = null, uiFolder = folder;
+  let snapshot = null, code = null, featuresDir = null, uiDir = null, uiFolder = folder, featureNotesFile = null;
+  // the scenarios, read again at most every second and a half: a picture's or a frame's request needs them too
+  let scenariosAt = 0, scenariosKept = [];
+  const scenariosNow = () => { if (Date.now() - scenariosAt > 1500) { scenariosKept = readScenarios(featuresDir); scenariosAt = Date.now(); } return scenariosKept; };
   if (view === 'ui' || ALL) {
     uiDir = ALL ? resolveUiDir(folder) : folder.dir;
     if (uiDir) {
@@ -104,10 +107,15 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
   }
   if (view === 'features' || ALL) {
     featuresDir = resolveFeaturesDir(folder.dir) ?? (folder.runDir ? resolveFeaturesDir(folder.runDir) : null);
-    if (!featuresDir && !ALL) throw usageError(`no feature files in ${folder.dir}, nor in its tests/features or features: run this in the features folder`);
+    if (!featuresDir && !ALL) throw usageError(`no feature files in ${folder.dir} nor anywhere under it: run this in a folder with .feature files, or above them`);
     if (featuresDir) {
       has.features = true;
-      stores.features = createNotesStore(config, folder, { model: FEATURES, file: path.join(featuresDir, 'notes.json') });
+      // a folder of feature files keeps its notes.json; a repository's root (feature files only deeper) keeps
+      // them out of sight, in .verdict/notes.json
+      const own = fs.readdirSync(featuresDir).some((f) => f.endsWith('.feature'));
+      featureNotesFile = own ? path.join(featuresDir, 'notes.json') : path.join(featuresDir, '.verdict', 'notes.json');
+      if (!own) fs.mkdirSync(path.dirname(featureNotesFile), { recursive: true });
+      stores.features = createNotesStore(config, folder, { model: FEATURES, file: featureNotesFile });
     }
   }
   if (view === 'code' || ALL) {
@@ -175,7 +183,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     // /api/config: who is reviewing and where the notes are kept. Never the Supabase address or key.
     if (parts.length === 1 && parts[0] === 'config') {
       only('GET');
-      return send(res, 200, { reviewer: config.reviewer, notes: notes.kind, view, views: has });
+      return send(res, 200, { reviewer: config.reviewer, notes: notes.kind, ...(has.features && featureNotesFile ? { notesFile: path.relative(featuresDir, featureNotesFile) } : {}), view, views: has });
     }
     if (has.code && parts[0] === 'code') return codeApi(req, res, parts.slice(1), only);
     if (has.features && parts[0] === 'features') return featuresApi(req, res, parts.slice(1), only);
@@ -271,7 +279,8 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
   async function featuresApi(req, res, parts, only) {
     if (parts.length === 0) {
       only('GET');
-      const scenarios = readScenarios(featuresDir).map((s) => {
+      scenariosAt = 0;
+      const scenarios = scenariosNow().map((s) => {
         const r = resultOf(s.dir);
         let n = 0;
         const step = (st, background) => ({ n: ++n, text: st.text + (st.extra ? '\n' + st.extra.trimEnd() : ''), kind: st.kind, background });
@@ -297,7 +306,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     if (parts[0] === 'trace' && parts.length <= 2) {
       only('GET');
       const q = new URL(req.url, 'http://127.0.0.1').searchParams;
-      const s = readScenarios(featuresDir).find((x) => x.id === q.get('scenario'));
+      const s = scenariosNow().find((x) => x.id === q.get('scenario'));
       const person = q.get('person') ?? '';
       if (!s || !/^[\w.-]+$/.test(person)) throw new HttpError(404, 'Not found');
       const zip = path.join(s.dir, 'trace', `${person}.zip`);
@@ -318,7 +327,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
   async function evidence(parts) {
     const at = parts.findIndex((p) => ['steps', 'trace', 'video'].includes(p));
     const id = at > 0 ? parts.slice(0, at).join('/') : '';
-    if (at < 0 || parts.length !== at + 2 || !readScenarios(featuresDir).some((s) => s.id === id)) throw new HttpError(404, 'Not found');
+    if (at < 0 || parts.length !== at + 2 || !scenariosNow().some((s) => s.id === id)) throw new HttpError(404, 'Not found');
     const ext = { steps: '.png', trace: '.zip', video: '.webm' }[parts[at]];
     if (!parts[at + 1].endsWith(ext)) throw new HttpError(404, 'Not found');
     return inside(featuresDir, parts);
@@ -395,7 +404,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
       const where = (kind, table, file) => (stores[kind].kind === 'supabase' ? `Supabase (${table})` : path.relative(folder.dir, file) || file);
       if (!ALL) {
         // one thing shown: the line as it has always been
-        const kept = view === 'features' ? where('features', 'feature_notes', path.join(featuresDir, 'notes.json'))
+        const kept = view === 'features' ? where('features', 'feature_notes', featureNotesFile)
           : view === 'code' ? where('code', 'code_notes', code.notesFile)
           : stores.ui.kind === 'supabase' ? 'Supabase (ui_notes)' : './notes.json';
         console.log(`  reviewer ${config.reviewer} · notes in ${kept} · run ${folder.run}`);
@@ -404,7 +413,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
       } else console.log(`  reviewer ${config.reviewer} · run ${folder.run}`);
       if (ALL && has.ui) console.log(`  ui        ${uiDir}: ${readScreens(uiDir).length} screenshots · notes in ${where('ui', 'ui_notes', path.join(uiDir, 'notes.json'))}`);
       if (ALL && has.code) console.log(`  code      ${code.checkout}: ${snapshot.base} (${snapshot.sha.slice(0, 8)}) -> the working tree · ${snapshot.paths.length} files, ${snapshot.status.size} changed · notes in ${where('code', 'code_notes', code.notesFile)}`);
-      if (ALL && has.features) console.log(`  features  ${featuresDir}: ${featureFiles(featuresDir).length} feature files, ${readScenarios(featuresDir).length} scenarios · notes in ${where('features', 'feature_notes', path.join(featuresDir, 'notes.json'))}`);
+      if (ALL && has.features) console.log(`  features  ${featuresDir}: ${featureFiles(featuresDir).length} feature files, ${readScenarios(featuresDir).length} scenarios · notes in ${where('features', 'feature_notes', featureNotesFile)}`);
       console.log(`  http://127.0.0.1:${port}/`);
       resolve(server);
     });

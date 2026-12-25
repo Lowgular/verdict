@@ -348,7 +348,7 @@ const PLAY_MS = 2500;
           <span class="vsc-si" title="notes on this run's scenarios"><span class="ci ci-comment"></span> {{ notes().length }}</span>
           @if (config(); as c) {
             <span class="vsc-si"><span class="ci ci-account"></span> {{ c.reviewer }}</span>
-            <span class="vsc-si"><span class="ci ci-database"></span> {{ c.notes === 'supabase' ? 'Supabase' : 'notes.json' }}</span>
+            <span class="vsc-si"><span class="ci ci-database"></span> {{ c.notes === 'supabase' ? 'Supabase' : (c.notesFile || 'notes.json') }}</span>
           }
         </footer>
       }
@@ -425,31 +425,42 @@ export class FeaturesPage implements OnDestroy {
   protected readonly scenario = computed(() => this.info()?.scenarios.find((s) => s.id === this.path()) ?? null);
   protected readonly feature = computed(() => this.scenario()?.feature ?? (this.info()?.scenarios.some((s) => s.feature === this.path()) ? this.path() : null));
 
-  /** Folders, feature files and, under each file, its scenarios: as VS Code's Testing view lists tests. */
+  /** Folders, feature files and, under each file, its scenarios: as VS Code's Testing view lists tests. A chain
+   *  of folders with nothing else in them is one row ("apps/web/content/pages"), as VS Code's compact folders. */
   protected readonly tree = computed<TreeRow[]>(() => {
     const info = this.info();
     if (!info) return [];
-    const rows: TreeRow[] = [];
-    const seen = new Set<string>();
-    const closed = this.closed();
-    const of = (prefix: string) => info.scenarios.filter((s) => s.file === prefix || s.file.startsWith(prefix + '/'));
+    interface Dir { name: string; path: string; dirs: Map<string, Dir>; files: string[] }
+    const root: Dir = { name: '', path: '', dirs: new Map(), files: [] };
     for (const file of info.files) {
       const parts = file.split('/');
-      let hidden = false;
+      let at = root;
       for (let i = 0; i < parts.length - 1; i++) {
-        const dir = parts.slice(0, i + 1).join('/');
-        if (!seen.has(dir)) {
-          seen.add(dir);
-          if (!hidden) rows.push({ kind: 'dir', key: 'd:' + dir, path: dir, label: parts[i], depth: i, open: !closed.has(dir), state: this.stateOfAll(of(dir)), tally: this.tallyOf(of(dir)) });
-        }
-        if (closed.has(dir)) hidden = true;
+        const path = parts.slice(0, i + 1).join('/');
+        if (!at.dirs.has(parts[i])) at.dirs.set(parts[i], { name: parts[i], path, dirs: new Map(), files: [] });
+        at = at.dirs.get(parts[i])!;
       }
-      if (hidden) continue;
-      const scenarios = info.scenarios.filter((s) => s.file === file);
-      const open = !closed.has(file);
-      rows.push({ kind: 'file', key: 'f:' + file, path: file, label: parts.at(-1)!, depth: parts.length - 1, open, feature: scenarios[0]?.feature ?? file.slice(0, -'.feature'.length), state: this.stateOfAll(scenarios), tally: this.tallyOf(scenarios) });
-      if (open) for (const s of scenarios) rows.push({ kind: 'scenario', key: 's:' + s.id, path: s.id, label: s.name, depth: parts.length, state: this.stateOf(s), scenario: s });
+      at.files.push(file);
     }
+    const rows: TreeRow[] = [];
+    const closed = this.closed();
+    const of = (prefix: string) => info.scenarios.filter((s) => s.file === prefix || s.file.startsWith(prefix + '/'));
+    const walk = (dir: Dir, depth: number) => {
+      for (const d of [...dir.dirs.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+        let cur = d, label = d.name;
+        while (!cur.files.length && cur.dirs.size === 1) { cur = [...cur.dirs.values()][0]; label += '/' + cur.name; }
+        const open = !closed.has(cur.path);
+        rows.push({ kind: 'dir', key: 'd:' + cur.path, path: cur.path, label, depth, open, state: this.stateOfAll(of(cur.path)), tally: this.tallyOf(of(cur.path)) });
+        if (open) walk(cur, depth + 1);
+      }
+      for (const file of dir.files) {
+        const scenarios = info.scenarios.filter((s) => s.file === file);
+        const open = !closed.has(file);
+        rows.push({ kind: 'file', key: 'f:' + file, path: file, label: file.split('/').at(-1)!, depth, open, feature: scenarios[0]?.feature ?? file.slice(0, -'.feature'.length), state: this.stateOfAll(scenarios), tally: this.tallyOf(scenarios) });
+        if (open) for (const s of scenarios) rows.push({ kind: 'scenario', key: 's:' + s.id, path: s.id, label: s.name, depth: depth + 1, state: this.stateOf(s), scenario: s });
+      }
+    };
+    walk(root, 0);
     return rows;
   });
 

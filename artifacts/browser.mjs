@@ -20,6 +20,11 @@ export const MCP_VERSION = require('@playwright/mcp/package.json').version;
 /** The trace viewer of that Playwright: a static web app that opens a trace's zip. */
 export const TRACE_VIEWER = path.join(path.dirname(createRequire(path.join(MCP_DIR, 'package.json')).resolve('playwright-core/package.json')), 'lib', 'vite', 'traceViewer');
 const mcp = (...args) => ({ command: process.execPath, args: [MCP_CLI, ...args] });
+/** verdict's secrets proxy (mcp-secrets.mjs) in front of Playwright's MCP server: the config names only the files. */
+export const SECRETS_PROXY = path.join(path.dirname(new URL(import.meta.url).pathname), 'mcp-secrets.mjs');
+const guarded = (secrets, server) => (secrets?.files.length
+  ? { command: process.execPath, args: [SECRETS_PROXY, '--secrets', secrets.files.join(','), ...(secrets.pairs.length ? ['--pairs', secrets.pairs.map((p) => p.join(':')).join(',')] : []), '--', server.command, ...server.args] }
+  : server);
 
 /** The default: Playwright's MCP server (verdict's own), headless, with a profile of its own, saving into the screenshot's folder. */
 export function defaultBrowser(out) {
@@ -68,7 +73,7 @@ export const serverOf = (person) => `browser_${person.replace(/[^A-Za-z0-9_]/g, 
  * @param {string[]} people the logins of app.md; none: one browser, "browser"
  * @returns {{ from, config, tools, people: Array<{ person, server }>, file: () => string, done: () => void }}
  */
-export function peopleBrowsers(out, people, env = process.env, { video = false, network = null } = {}) {
+export function peopleBrowsers(out, people, env = process.env, { video = false, network = null, secrets = null, httpCredentials = null, images = '' } = {}) {
   const given = setting('VERDICT_BROWSER_MCP', env);
   if (given) {
     const b = browserFor(out, env);
@@ -81,14 +86,16 @@ export function peopleBrowsers(out, people, env = process.env, { video = false, 
     browser: {
       browserName: 'chromium', isolated: true,
       launchOptions: { headless: true },
-      contextOptions: { viewport: size, ...(video ? { recordVideo: { dir: path.join(out, 'video', person), size } } : {}) },
+      contextOptions: { viewport: size, ...(httpCredentials ? { httpCredentials } : {}), ...(video ? { recordVideo: { dir: path.join(out, 'video', person), size } } : {}) },
     },
     outputDir: path.join(out, '.tmp', person),
     capabilities: ['devtools'],
     ...(network && (network.blockedOrigins.length || network.allowedOrigins.length) ? { network } : {}),
+    // a picture can show a value the proxy cannot take out: with secrets, frames are saved but not sent to the tester
+    ...((images || (secrets?.files.length ? 'omit' : '')) === 'omit' ? { imageResponses: 'omit' } : {}),
   });
   const list = who.map((person) => ({ person, server: person === 'browser' ? 'browser' : serverOf(person) }));
-  const config = { mcpServers: Object.fromEntries(list.map(({ person, server }) => [server, mcp('--config', `<${person}'s Playwright config>`)])) };
+  const config = { mcpServers: Object.fromEntries(list.map(({ person, server }) => [server, guarded(secrets, mcp('--config', `<${person}'s Playwright config>`))])) };
   return {
     from: `the default: Playwright's MCP server ${MCP_VERSION}, one per person, each recording a trace`,
     config,
@@ -101,7 +108,7 @@ export function peopleBrowsers(out, people, env = process.env, { video = false, 
       for (const { person, server } of list) {
         const pw = path.join(tmp, `${server}.json`);
         fs.writeFileSync(pw, JSON.stringify(playwright(person), null, 2));
-        servers[server] = mcp('--config', pw);
+        servers[server] = guarded(secrets, mcp('--config', pw));
       }
       fs.writeFileSync(path.join(tmp, 'mcp.json'), JSON.stringify({ mcpServers: servers }, null, 2));
       return path.join(tmp, 'mcp.json');

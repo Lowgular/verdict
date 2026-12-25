@@ -144,6 +144,28 @@ The guard is enforced by verdict, not asked of the tester:
 `--env` picks the environment (remembered in `./verdict.json` once a run is let through), else the
 remembered one, else `default`. `--url` overrides `{{app}}` for one run. Each `result.json` gets the
 environment's name and address.
+
+#### Secrets: logins the tester uses but never sees
+
+Logins and passwords go in `.verdict/.env` (every environment) and `.verdict/.env.<environment>` (one), beside
+`environments.json` and kept out of git. The tester is told only their names and writes `$NAME$` where a
+value goes, in a step (`When the staff logs in as "$ACP_LOGIN$" with "$ACP_PASSWORD$"`) or an address.
+
+- verdict starts the browser behind its own proxy (`artifacts/mcp-secrets.mjs`): `$NAME$` in a tool call
+  becomes the value on the way to the browser, and every form of every value (as typed, URL-encoded,
+  JSON-escaped, a basic-auth header) becomes `$NAME$` again in everything that comes back. A page that shows
+  a password back shows the tester `$PANEL_PASSWORD$`.
+- A site behind basic auth: `"browser": { "httpCredentials": { "origin": "{{mailhog}}", "username":
+  "$MAILHOG_USER$", "password": "$MAILHOG_PASSWORD$" } }` in the environment; the proxy fills the browser's
+  config, the tester just opens the address.
+- The trace, `result.json` and `agent.log` are scrubbed the same way before they are kept.
+- Pictures cannot be scrubbed, so with secrets the frames are saved but not sent to the tester; an
+  environment where the tester must see the page sets `"browser": { "images": "allow" }`.
+- A scenario whose steps name a secret the environment does not have is held back, saying which and where
+  to put it.
+
+It keeps values out of the tester's context and out of the evidence; it is not a sandbox: the tester's shell
+can read files, which its brief forbids for `.verdict/.env*`.
 ### `verdict view features [--port <n>]`
 
 The feature review, in the same editor layout as `view code`. Run it in the features folder, or anywhere above

@@ -74,7 +74,13 @@ export function chooseEnvironment({ file, doc }, name) {
   for (const o of [...guard.block, ...guard.allow]) {
     if (!ORIGIN.test(o)) throw usageError(`${file}: "${o}" in ${pick}.guard is not an origin like https://example.com or https://*.example.com`);
   }
-  return { name: pick, tokens: { ...tokens }, notes: typeof e.notes === 'string' ? e.notes.trim() : '', guard };
+  // the browser's own login for a site behind basic auth: values as $NAME$ secrets, filled only by the proxy
+  const hc = isObject(e.browser) && isObject(e.browser.httpCredentials) ? e.browser.httpCredentials : null;
+  if (hc && (typeof hc.username !== 'string' || typeof hc.password !== 'string')) throw usageError(`${file}: ${pick}.browser.httpCredentials needs "username" and "password" ($NAME$ of .verdict/.env.${pick})`);
+  const httpCredentials = hc ? { username: hc.username, password: hc.password, ...(typeof hc.origin === 'string' ? { origin: hc.origin } : {}) } : null;
+  // with secrets, pictures of the page stay out of the tester's sight unless "images": "allow" (a page that shows a value)
+  const images = isObject(e.browser) && ['allow', 'omit'].includes(e.browser.images) ? e.browser.images : '';
+  return { name: pick, tokens: { ...tokens }, notes: typeof e.notes === 'string' ? e.notes.trim() : '', guard, httpCredentials, images };
 }
 
 /** Does an origin pattern (https://host or https://*.host) match the URL's origin? */

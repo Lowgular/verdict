@@ -13,6 +13,7 @@ import { chooseScenarios, peopleOf, readFeaturesApp, readScenarios, resolveFeatu
 import { allowOf, checkoutState, commandLine, defaultModel, harnessCheck, harnessOf, login, runAgent } from './agent.mjs';
 import { MCP_CLI, peopleBrowsers } from './browser.mjs';
 import { blockedBy, chooseEnvironment, ENV_FILE, findEnvironments, guardScenarios, withTokens } from '../server/environments.mjs';
+import { readSecrets, redactFile, redactions, redactTree, secretFiles, SECRET } from '../server/secrets.mjs';
 import { fill } from './ui.mjs';
 
 export const DEFAULT_PARALLEL = 3;
@@ -104,7 +105,10 @@ export function markTrace(file, steps) {
 
 /** After a tester: each person's trace at trace/<person>.zip (the form Playwright's trace viewer opens), their
  *  video, when one was recorded, at video/<person>.webm, the browsers' own files gone. */
-function tidy(out, people) {
+function tidy(out, people, scrub = []) {
+  // the values of the secrets out of everything the browsers left, before it is kept
+  if (scrub.length) for (const { person } of people) redactTree(path.join(out, '.tmp', person), scrub);
+  if (scrub.length) for (const f of ['result.json', 'agent.log']) if (fs.existsSync(path.join(out, f))) redactFile(path.join(out, f), scrub);
   for (const { person } of people) {
     const dir = path.join(out, 'video', person);
     let files = [];
@@ -204,15 +208,36 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
     ...(env.guard.allow.length ? [`The browsers can reach only ${env.guard.allow.join(', ')}.`] : []),
     ...(env.notes ? ['', env.notes] : []),
   ].join('\n') : '';
-  const app = [envNote, withTokens(readFeaturesApp(dir), tokens, 'app.md', env?.name)].filter((x) => x.trim()).join('\n\n');
+  // the secrets: their names go to the tester, their values only to the proxy in front of the browsers
+  const files = env ? secretFiles(envs.file, env.name) : [];
+  const secretValues = readSecrets(files);
+  const names = Object.keys(secretValues);
+  const hc = env?.httpCredentials;
+  const used = [hc?.username, hc?.password].filter(Boolean).flatMap((v) => [...v.matchAll(SECRET)].map((m) => m[1]));
+  const missing = used.filter((k) => !(k in secretValues));
+  if (missing.length) console.error(`${NAME}: no basic-auth login for the browser: ${missing.map((k) => '$' + k + '$').join(', ')} not in .verdict/.env${env ? ` or .verdict/.env.${env.name}` : ''}`);
+  const hcGiven = hc && !missing.length ? hc : null;
+  const pairs = hcGiven ? [[/\$([A-Z0-9_]+)\$/.exec(hc.username)?.[1], /\$([A-Z0-9_]+)\$/.exec(hc.password)?.[1]]].filter(([u, p]) => u && p) : [];
+  const secrets = names.length ? { files, pairs } : null;
+  const scrub = names.length ? redactions(secretValues, pairs) : [];
+  const secretNote = names.length ? [
+    `Secrets you can use, by name only: ${names.map((k) => '`$' + k + '$`').join(', ')}. Type the name itself, with its $ signs, where the value goes (a field, an address): the browser gets the value, you never do. A value the page shows back reaches you as its name. Never try to learn a value, and never read .verdict/.env files.`,
+    ...(hcGiven ? [`The browser logs in by itself where a site asks for basic auth${hc.origin ? ` (${withTokens(hc.origin, tokens, ENV_FILE, env.name)})` : ''}: just open the address.`] : []),
+  ].join('\n') : '';
+  const app = [envNote, secretNote, withTokens(readFeaturesApp(dir), tokens, 'app.md', env?.name)].filter((x) => x.trim()).join('\n\n');
   // the build's code, when the run has it: the tester may read it (where the build keeps a deadline), never change it
   const checkout = folder.runDir && fs.existsSync(path.join(folder.runDir, 'checkout', '.git')) ? path.join(folder.runDir, 'checkout') : null;
   const people = peopleOf(app);
   const who = login();
   const harness = harnessOf();
+  const needs = (s) => [...new Set([s.featureText, ...s.background.map(stepText), ...s.steps.map(stepText)].join('\n').matchAll(SECRET))].map((m) => m[1]);
+  const lacking = toPlay.map((s) => ({ s, gone: [...new Set(needs(s))].filter((k) => !(k in secretValues)) })).filter((x) => x.gone.length);
+  for (const { s, gone } of lacking) console.error(`${NAME}: held back: ${s.id} (needs ${gone.map((k) => '$' + k + '$').join(', ')}: put ${gone.length > 1 ? 'them' : 'it'} in .verdict/.env${env ? `.${env.name}` : ''})`);
+  toPlay = toPlay.filter((s) => !lacking.some((x) => x.s === s));
+  if (!toPlay.length) throw usageError('every chosen scenario needs a secret that is not there (see "held back" above)');
   const network = env ? { blockedOrigins: env.guard.block, allowedOrigins: env.guard.allow } : null;
   const testers = toPlay.map((s) => {
-    const browsers = peopleBrowsers(s.dir, people, process.env, { video: !!options.video, network });
+    const browsers = peopleBrowsers(s.dir, people, process.env, { video: !!options.video, network, secrets, images: env?.images ?? '', httpCredentials: hcGiven ? { ...hcGiven, ...(hcGiven.origin ? { origin: withTokens(hc.origin, tokens, ENV_FILE, env.name) } : {}) } : null });
     return { s, out: s.dir, browsers, log: path.join(s.dir, 'agent.log'), brief: briefFor(s, { url, app, out: s.id, browsers, code: checkout ? path.relative(dir, checkout) : '', tokens, env: env?.name ?? '' }) };
   });
   const agentOf = (t, mcp) => ({ harness, model, mcp, allow: allowOf(t.browsers.tools, CAPABILITIES), dirs: checkout ? [checkout] : [] });
@@ -259,7 +284,7 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
         fs.mkdirSync(path.join(t.out, 'steps'), { recursive: true });
         code = await runAgent({ ...agentOf(t, t.browsers.file()), cwd: dir, brief: t.brief, log: t.log, who, children });
       } catch (e) { code = `"${e.message}"`; } finally { t.browsers.done(); }
-      tidy(t.out, t.browsers.people);
+      tidy(t.out, t.browsers.people, scrub);
       if (env) stamp(path.join(t.out, 'result.json'), { env: env.name, url });
       const o = outcome(t.out);
       const passed = o.steps.filter((x) => x.status === 'pass').length;

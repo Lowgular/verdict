@@ -15,7 +15,7 @@ type State = 'pass' | 'fail' | 'blocked' | 'playing' | 'none' | 'not-played';
 interface TreeRow {
   kind: 'dir' | 'file' | 'scenario';
   key: string; path: string; label: string; depth: number; open?: boolean; state: State;
-  feature?: string; scenario?: Scenario; tally?: { pass: number; all: number; title: string };
+  feature?: string; scenario?: Scenario; tally?: { pass: number; all: number; stale: number; title: string };
 }
 interface Step { n: number; text: string; background: boolean; played: PlayedStep | null }
 /** Where the player is: a step, and inside it (stepped into) an action, by its index. */
@@ -83,6 +83,7 @@ const PLAY_MS = 2500;
                       <span class="ex-twist"></span>
                       <ng-container *ngTemplateOutlet="state; context: { $implicit: r.state }" />
                       <span class="ex-name">{{ r.label }}</span>
+                      @if (r.scenario!.status.state === 'stale') { <span class="ci ci-sync fv-stale" [title]="'Out of date: ' + r.scenario!.status.reasons.join('; ')"></span> }
                       @if (r.scenario!.result; as res) { <span class="fv-tally" [title]="passed(r.scenario!) + ' of ' + res.steps.length + ' steps passed'">{{ passed(r.scenario!) }}/{{ res.steps.length }}</span> }
                       @if (scenarioCounts().get(r.scenario!.id); as k) { <span class="ex-notes" [title]="k + (k === 1 ? ' note' : ' notes')"><span class="ci ci-comment"></span>{{ k }}</span> }
                     </div>
@@ -92,7 +93,16 @@ const PLAY_MS = 2500;
                       <span class="ci ex-twist" [class.ci-chevron-down]="r.open" [class.ci-chevron-right]="!r.open"></span>
                       <ng-container *ngTemplateOutlet="state; context: { $implicit: r.state }" />
                       <span class="ex-name">{{ r.label }}</span>
+                      @if (r.tally?.stale; as k) { <span class="fv-stale-n" [title]="k + ' out of date: play again'"><span class="ci ci-sync"></span>{{ k }}</span> }
                       @if (r.tally; as t) { <span class="fv-tally" [title]="t.title">{{ t.pass }}/{{ t.all }}</span> }
+                    </div>
+                  }
+                }
+                @if (info()!.orphans.length) {
+                  <div class="ex-row dir fv-orphans-head" title="Results whose scenario is gone: removed, or renamed"><span class="ci ci-warning fv-stale"></span><span class="ex-name">Results without a scenario</span><span class="fv-tally">{{ info()!.orphans.length }}</span></div>
+                  @for (o of info()!.orphans; track o.id) {
+                    <div class="ex-row fv-tc fv-orphan" [style.padding-left.px]="22" [title]="o.id + '\n\nNo scenario has this result any more (removed, or renamed). Delete its folder:\nrm -r ' + o.id">
+                      <span class="ex-name">{{ o.scenario || o.id.split('/').at(-1) }}</span><span class="fv-tally">{{ o.verdict ?? '' }}</span>
                     </div>
                   }
                 }
@@ -154,7 +164,8 @@ const PLAY_MS = 2500;
                 @if (!s.result) {
                   <div class="fv-empty">
                     <p>Not played yet. The report shows what <code>{{ info()!.name }} artifacts features</code> leaves; to play this one:</p>
-                    <p><code>{{ info()!.name }} artifacts features {{ s.id }}</code></p>
+                    <p><code>{{ playCommand(s) }}</code> <button type="button" class="ib" title="Copy the command" (click)="copy(playCommand(s))"><span class="ci" [class.ci-link]="copiedCmd() !== playCommand(s)" [class.ci-check]="copiedCmd() === playCommand(s)"></span></button></p>
+                    <p class="soft">Every scenario not played or out of date, of that folder: <code>{{ s.play.dir ? 'cd ' + s.play.dir + ' && ' : '' }}{{ info()!.name }} artifacts features --pending</code></p>
                   </div>
                 } @else {
                   @if (timelineOpen() && trace(); as t) {
@@ -174,6 +185,19 @@ const PLAY_MS = 2500;
                         <b>{{ s.result.verdict ?? '—' }}</b>
                         <span class="soft">{{ passed(s) }} of {{ s.result.steps.length }} steps passed</span>
                       </div>
+                      @if (s.status.state === 'stale') {
+                        <div class="pv-stale" data-k="stale">
+                          <div class="pv-stale-head"><span class="ci ci-sync"></span> <b>Out of date</b> <span class="soft">— this result may no longer say how the app behaves</span></div>
+                          @for (why of s.status.reasons; track why) { <div class="pv-stale-why">· {{ why }}</div> }
+                          @if (s.status.changed.length) {
+                            <details class="pv-stale-files"><summary>{{ s.status.changed.length }} changed {{ s.status.changed.length === 1 ? 'file' : 'files' }}</summary>
+                              @for (f of s.status.changed; track f) { <div class="mono">{{ f }}</div> }
+                            </details>
+                          }
+                          <div class="pv-stale-cmd"><span class="soft">Play it again:</span> <code>{{ playCommand(s) }}</code>
+                            <button type="button" class="ib" title="Copy the command" (click)="copy(playCommand(s))"><span class="ci" [class.ci-link]="copiedCmd() !== playCommand(s)" [class.ci-check]="copiedCmd() === playCommand(s)"></span></button></div>
+                        </div>
+                      }
                       @for (st of steps(); track st.n) {
                         <div class="pv-step" [class.on]="st.n === spot()?.step" [attr.data-step]="st.n" (click)="pick(st.n)">
                           <div class="pv-step-head">
@@ -698,7 +722,8 @@ export class FeaturesPage implements OnDestroy {
     if (!all.length) return undefined;
     const pass = all.filter((s) => s.result?.verdict === 'pass').length;
     const fail = all.filter((s) => s.result && s.result.verdict !== 'pass').length;
-    return { pass, all: all.length, title: `${pass} passed, ${fail} failed, ${all.length - pass - fail} not played, of ${all.length}` };
+    const stale = all.filter((s) => s.status?.state === 'stale').length;
+    return { pass, all: all.length, stale, title: `${pass} passed, ${fail} failed, ${all.length - pass - fail} not played, of ${all.length}${stale ? `; ${stale} out of date` : ''}` };
   }
   protected stepState = (st: Step): State => {
     if (st.played?.status) return st.played.status as State;
@@ -715,6 +740,11 @@ export class FeaturesPage implements OnDestroy {
   };
   protected host = (u: string) => { try { return new URL(u).host; } catch { return ''; } };
   protected pathOf = (u: string) => { try { const x = new URL(u); return x.pathname + x.search; } catch { return u; } };
+  protected playCommand = (s: Scenario) => `${s.play.dir ? `cd ${s.play.dir} && ` : ''}${this.info()?.name ?? 'verdict'} artifacts features ${s.play.id}`;
+  protected readonly copiedCmd = signal<string | null>(null);
+  protected async copy(text: string) {
+    try { await navigator.clipboard.writeText(text); this.copiedCmd.set(text); setTimeout(() => this.copiedCmd.set(null), 1500); } catch { /* no clipboard */ }
+  }
   protected passed = (s: Scenario) => (s.result?.steps ?? []).filter((x) => x.status === 'pass').length;
   protected pad = (n: number) => String(n).padStart(2, '0');
   protected stepText = (n: number) => this.steps().find((st) => st.n === n)?.text.split('\n')[0] ?? '';

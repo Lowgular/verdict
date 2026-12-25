@@ -15,7 +15,8 @@ the notes you pin on them. Every command works on the folder you are in.
 
 Usage:
   ${NAME} artifacts ui [--url <address>] [<screenshot id>…] [--parallel <n>] [--model <model>] [--dry-run]
-  ${NAME} artifacts features [--url <address>] [<feature | scenario>…] [--tag <tag>] [--parallel <n>] [--model <model>] [--dry-run]
+  ${NAME} artifacts features [--url <address>] [<feature | scenario>…] [--tag <tag>] [--pending | --unplayed | --stale] [--parallel <n>] [--model <model>] [--dry-run]
+  ${NAME} features status [--files]
   ${NAME} view [--port <n>]
   ${NAME} view ui [--port <n>]
   ${NAME} view code [--port <n>] [--checkout <folder>] [--base <ref>]
@@ -160,6 +161,8 @@ if (!command || ['--help', '-h', 'help'].includes(command) || all.includes('--he
   artifactsUi(args).then((code) => process.exit(code ?? 0), failed);
 } else if (command === 'artifacts' && kind === 'features') {
   artifactsFeatures(args).then((code) => process.exit(code ?? 0), failed);
+} else if (command === 'features' && kind === 'status') {
+  import('../server/status.mjs').then((m) => m.featuresStatus(args)).then((code) => process.exit(code ?? 0), failed);
 } else if (command === 'view' && (kind === 'ui' || kind === 'code' || kind === 'features')) {
   view(kind, args).catch(failed);
 } else if (command === 'view' && (kind === undefined || kind.startsWith('--'))) {

@@ -41,7 +41,13 @@ export interface Scenario {
   /** When its tester started, while it plays. */
   playing: string | null;
   result: ScenarioResult | null;
+  /** Whether its result still says something about the code: unplayed, fresh, or stale (and why). */
+  status: { state: 'unplayed' | 'fresh' | 'stale'; reasons: string[]; changed: string[] };
+  /** Where to play it from (its app.md's folder, relative to the features folder) and its id there. */
+  play: { dir: string; id: string };
 }
+/** A result whose scenario is gone (removed, or renamed). */
+export interface Orphan { id: string; scenario: string; verdict: string | null; finished: string | null }
 
 export interface FeaturesInfo {
   name: string;
@@ -53,6 +59,7 @@ export interface FeaturesInfo {
   /** The feature files, relative to the folder. */
   files: string[];
   scenarios: Scenario[];
+  orphans: Orphan[];
 }
 
 /** A note on a scenario: on the whole of it (step null) or one step, and the trace's action selected then. */

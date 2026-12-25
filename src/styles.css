@@ -143,6 +143,7 @@ rv-note-form { display: block; cursor: default; }
 .ci-files::before { content: '\eaf0'; } .ci-comment::before { content: '\ea6b'; } .ci-comment-discussion::before { content: '\eac7'; }
 .ci-chevron-left::before { content: '\eab5'; } .ci-debug-step-into::before { content: '\ead4'; } .ci-debug-step-out::before { content: '\ead5'; }
 .ci-debug-start::before { content: '\ead3'; } .ci-debug-stop::before { content: '\ead7'; } .ci-history::before { content: '\ea82'; } .ci-link-external::before { content: '\eb14'; }
+.ci-sync::before { content: '\ea77'; } .ci-link::before { content: '\eb15'; } .ci-check::before { content: '\eab2'; } .ci-warning::before { content: '\ea6c'; }
 .ci-chevron-right::before { content: '\eab6'; } .ci-chevron-down::before { content: '\eab4'; } .ci-split-horizontal::before { content: '\eb56'; }
 .ci-unfold::before { content: '\eb73'; } .ci-fold::before { content: '\eaf5'; } .ci-close::before { content: '\ea76'; }
 .ci-git-compare::before { content: '\eafd'; } .ci-account::before { content: '\eb99'; } .ci-database::before { content: '\eace'; }
@@ -562,3 +563,16 @@ rv-ui { display: block; height: 100%; }
 button.pv-twist:hover { color: var(--v-text); background: var(--v-hover); }
 .pv-twist .ci { font-size: 14px; }
 .pv-actions { margin-left: 45px; }
+
+.fv-stale { color: var(--v-git-M); font-size: 13px; flex: 0 0 auto; }
+.fv-stale-n { color: var(--v-git-M); font-size: 11px; display: inline-flex; align-items: center; gap: 2px; margin-right: 4px; }
+.fv-stale-n .ci { font-size: 12px; }
+.fv-orphans-head { margin-top: 8px; border-top: 1px solid var(--v-border); }
+.fv-orphan .ex-name { color: var(--v-soft); font-style: italic; }
+.pv-stale { margin: 0; padding: 8px 12px 10px; border-bottom: 1px solid var(--v-border); background: rgba(226, 192, 141, .08); font-size: 12.5px; line-height: 1.45; }
+.pv-stale-head { color: var(--v-git-M); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pv-stale-why { margin-left: 20px; }
+.pv-stale-files { margin: 4px 0 0 20px; } .pv-stale-files summary { cursor: pointer; color: var(--v-soft); }
+.pv-stale-files .mono { font-size: 11.5px; overflow-wrap: anywhere; }
+.pv-stale-cmd { margin-top: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pv-stale-cmd code, .fv-empty code { background: var(--v-input); padding: 1px 5px; border-radius: 3px; font-size: 11.5px; overflow-wrap: anywhere; }

@@ -10,6 +10,7 @@ import { parseArgs, wholeNumber } from '../server/args.mjs';
 import { NAME, ROOT, setting, usageError } from '../server/config.mjs';
 import { describeFolder, readSettings, SETTINGS, writeSettings } from '../server/folder.mjs';
 import { chooseScenarios, peopleOf, readFeaturesApp, readScenarios, resolveFeaturesDir, stepText } from '../server/features.mjs';
+import { fingerprintOf, statusOf } from '../server/status.mjs';
 import { allowOf, checkoutState, commandLine, defaultModel, harnessCheck, harnessOf, login, runAgent } from './agent.mjs';
 import { MCP_CLI, peopleBrowsers } from './browser.mjs';
 import { blockedBy, chooseEnvironment, ENV_FILE, findEnvironments, guardScenarios, withTokens } from '../server/environments.mjs';
@@ -25,6 +26,10 @@ export const ARTIFACTS_FEATURES_HELP = `  Plays the scenarios of the feature fil
   <feature | scenario>…   only these: a feature's name (list), or a scenario, "<feature>/<its name, or the
                           start of it, in lowercase-with-dashes>" (default: every scenario)
   --tag <tag>         only the scenarios with this tag (core, @open, …); may be given more than once
+  --pending           only the scenarios to play: not played yet, or stale (--unplayed, --stale: one of them).
+                      A run leaves a fingerprint in result.json: the commit, the scenario's words and a hash of
+                      each file it covers (the page around its e2e/ folder, and the globs of a "Covers:" line in
+                      its app.md). A scenario is stale when any of them changed since. \`features status\` lists them.
   --env <name>        the environment to play on, from ${ENV_FILE} in the features folder or above it: its
                       tokens ({{app}}, {{api}}…) fill app.md and the steps, and its guard decides which
                       scenarios may run, whether --confirm is needed and which origins the browsers may not
@@ -185,7 +190,7 @@ function stamp(file, facts) {
 
 /** @returns {Promise<number>} the exit code */
 export async function artifactsFeatures(args, cwd = process.cwd()) {
-  const spec = { '--url': true, '--env': true, '--confirm': true, '--parallel': true, '--model': true, '--dry-run': false, '--tag': true, '--video': false };
+  const spec = { '--url': true, '--env': true, '--confirm': true, '--parallel': true, '--model': true, '--dry-run': false, '--tag': true, '--video': false, '--pending': false, '--unplayed': false, '--stale': false };
   // --tag may be given more than once
   const tags = [];
   const rest = [];
@@ -202,9 +207,14 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
 
   const all = readScenarios(dir);
   if (!all.length) throw usageError(`the feature files in ${dir} have no scenarios`);
-  const { chosen, unknown } = chooseScenarios(all, picks, tags);
+  const { chosen: picked, unknown } = chooseScenarios(all, picks, tags);
   if (unknown.length) throw usageError(`no feature or scenario ${unknown.map((u) => `"${u}"`).join(', ')} here (features: ${[...new Set(all.map((s) => s.feature))].join(', ')})`);
-  if (!chosen.length) throw usageError(`no scenario has the tag${tags.length > 1 ? 's' : ''} ${tags.join(', ')}`);
+  if (!picked.length) throw usageError(`no scenario has the tag${tags.length > 1 ? 's' : ''} ${tags.join(', ')}`);
+  // --unplayed, --stale, --pending (both): only the scenarios whose result is missing or out of date
+  const wants = new Set([...(options.unplayed || options.pending ? ['unplayed'] : []), ...(options.stale || options.pending ? ['stale'] : [])]);
+  const resultOf = (s) => { try { return JSON.parse(fs.readFileSync(path.join(s.dir, 'result.json'), 'utf8')); } catch { return null; } };
+  const chosen = wants.size ? picked.filter((s) => wants.has(statusOf(s, resultOf(s), dir).state)) : picked;
+  if (!chosen.length) { console.log(`${NAME}: nothing ${[...wants].join(' or ')} to play: every chosen scenario has a fresh result`); return 0; }
 
   // where: an environment of .verdict/environments.json, when the repo has one; else --url, remembered
   const envs = findEnvironments(dir);
@@ -272,7 +282,7 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
   const network = env ? { blockedOrigins: env.guard.block, allowedOrigins: env.guard.allow } : null;
   const testers = toPlay.map((s) => {
     const browsers = peopleBrowsers(s.dir, people, process.env, { video: !!options.video, network, secrets, images: env?.images ?? '', httpCredentials: hcGiven ? { ...hcGiven, ...(hcGiven.origin ? { origin: withTokens(hc.origin, tokens, ENV_FILE, env.name) } : {}) } : null });
-    return { s, out: s.dir, browsers, log: path.join(s.dir, 'agent.log'), brief: briefFor(s, { url, app, out: s.id, browsers, code: checkout ? path.relative(dir, checkout) : '', tokens, env: env?.name ?? '' }) };
+    return { s, out: s.dir, browsers, log: path.join(s.dir, 'agent.log'), fingerprint: fingerprintOf(s, dir), brief: briefFor(s, { url, app, out: s.id, browsers, code: checkout ? path.relative(dir, checkout) : '', tokens, env: env?.name ?? '' }) };
   });
   const agentOf = (t, mcp) => ({ harness, model, mcp, allow: allowOf(t.browsers.tools, CAPABILITIES), dirs: checkout ? [checkout] : [] });
   const checks = [
@@ -319,7 +329,7 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
         code = await runAgent({ ...agentOf(t, t.browsers.file()), cwd: dir, brief: t.brief, log: t.log, who, children });
       } catch (e) { code = `"${e.message}"`; } finally { t.browsers.done(); }
       tidy(t.out, t.browsers.people, scrub);
-      if (env) stamp(path.join(t.out, 'result.json'), { env: env.name, url });
+      stamp(path.join(t.out, 'result.json'), { ...(env ? { env: env.name } : {}), url, fingerprint: t.fingerprint });
       const o = outcome(t.out);
       const passed = o.steps.filter((x) => x.status === 'pass').length;
       const minutes = ((Date.now() - started) / 60000).toFixed(1);

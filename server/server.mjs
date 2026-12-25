@@ -15,6 +15,7 @@ import { relatedFiles } from './code/related.mjs';
 import { featureFiles, readScenarios, resolveFeaturesDir } from './features.mjs';
 import { TRACE_VIEWER } from '../artifacts/browser.mjs';
 import { traceEntry, traceModel } from './trace.mjs';
+import { orphansOf, playOf, statusOf } from './status.mjs';
 import { makeBaseline, readScreens, restoreBaseline } from './pictures.mjs';
 import { publishBaseline, sourceOf, unpublishBaseline } from './source.mjs';
 import { isName } from './prompts.mjs';
@@ -287,7 +288,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
         return {
           id: s.id, feature: s.feature, file: s.file, name: s.name, tags: s.tags, rule: s.rule,
           steps: [...s.background.map((st) => step(st, true)), ...s.steps.map((st) => step(st, false))],
-          playing: null,
+          playing: null, status: statusOf(s, r, featuresDir), play: playOf(s, featuresDir),
           result: r && {
             verdict: r.verdict ?? null, summary: r.summary ?? '', started: r.started ?? null, finished: r.finished ?? null,
             steps: Array.isArray(r.steps) ? r.steps : [], traceFiles: filesIn(path.join(s.dir, 'trace'), '.zip'),
@@ -299,6 +300,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
       return send(res, 200, {
         name: NAME, run: folder.run, facts: folder.facts, dir: featuresDir, within: folder.runDir ? path.relative(folder.runDir, featuresDir) : '',
         url: readSettings(featuresDir).url, files: featureFiles(featuresDir), scenarios,
+        orphans: orphansOf(featuresDir, scenariosNow(), featureFiles(featuresDir)),
       });
     }
     // /api/features/trace?scenario=&person=: a person's trace as the player shows it (steps, actions, film,

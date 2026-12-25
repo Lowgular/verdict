@@ -75,12 +75,14 @@ export interface FeatureNote {
   /** A pin on the step's picture, in percent of it. */
   x?: number | null;
   y?: number | null;
+  /** The panel open when it was written: network or console, :all for the whole run. */
+  panel?: string | null;
   note: string;
   created_at?: string;
   updated_at?: string;
 }
 
-export type NewFeatureNote = Pick<FeatureNote, 'scenario' | 'feature' | 'step' | 'step_text' | 'person' | 'action' | 'ordinal' | 'x' | 'y' | 'note'>;
+export type NewFeatureNote = Pick<FeatureNote, 'scenario' | 'feature' | 'step' | 'step_text' | 'person' | 'action' | 'ordinal' | 'x' | 'y' | 'panel' | 'note'>;
 
 /** A person's trace as the player shows it (GET /api/features/trace). Times in ms from the recording's start. */
 export interface TraceAction { title: string; method: string; start: number; end: number; error: string | null; box: { x: number; y: number; width: number; height: number } | null }

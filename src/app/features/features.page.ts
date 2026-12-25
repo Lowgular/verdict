@@ -301,6 +301,7 @@ const PLAY_MS = 2500;
                       @else { <span>The scenario as a whole</span> }
                     </div>
                     @if (currentAction(); as a) { <div class="fv-action"><span class="ci ci-list-ordered"></span> {{ (spot()?.action ?? 0) + 1 }}. {{ a.title }}</div> }
+                    @if (drawer() !== 'none') { <div class="fv-action"><span class="ci ci-list-ordered"></span> with {{ drawer() === 'network' ? 'Network' : 'Console' }} open{{ wholeRun() ? ' (whole run)' : '' }}</div> }
                     <p class="soft fv-hint">@if (draft()) { Pinned where you clicked; click the picture again to move it. } @else { Click the picture to pin it to a point. }</p>
                     <rv-note-form (save)="add($event)" (cancel)="cancelNote()" />
                   </div>
@@ -320,6 +321,7 @@ const PLAY_MS = 2500;
                     </div>
                     @if (n.step_text) { <div class="cn-snip fv-line" [title]="n.step_text">{{ n.step_text }}</div> }
                     @if (n.action) { <div class="fv-action" [title]="n.action"><span class="ci ci-list-ordered"></span> @if (n.ordinal) {{{ n.ordinal }}. }{{ n.action }}</div> }
+                    @if (n.panel) { <div class="fv-action soft">with {{ n.panel.startsWith('network') ? 'Network' : 'Console' }} open{{ n.panel.endsWith(':all') ? ' (whole run)' : '' }}</div> }
                     @if (editing() === n.id) {
                       <rv-note-form [text]="n.note" (click)="$event.stopPropagation()" (save)="saveEdit(n, $event)" (cancel)="editing.set(null)" />
                     } @else {
@@ -834,7 +836,7 @@ export class FeaturesPage implements OnDestroy {
       const note = await this.api.createFeatureNote({
         scenario: s.id, feature: s.file, step: sp?.step ?? null, step_text: st ? st.text : null,
         person: this.personOf() || null, action: a?.title ?? null, ordinal: a && sp?.action != null ? sp.action + 1 : null,
-        x: d?.x ?? null, y: d?.y ?? null, note: text,
+        x: d?.x ?? null, y: d?.y ?? null, panel: this.drawer() === 'none' ? null : this.drawer() + (this.wholeRun() ? ':all' : ''), note: text,
       });
       this.composing.set(false); this.draft.set(null);
       this.activeNote.set(note.id);
@@ -869,6 +871,8 @@ export class FeaturesPage implements OnDestroy {
     if (n.person && this.people().includes(n.person)) this.chosen.set(n.person);
     if (n.step === null) return;
     const ord = n.ordinal ?? null;
+    // the panel it was written with, open again; else as you left it
+    if (n.panel) { const [which, all] = n.panel.split(':'); this.drawer.set(which as 'network' | 'console'); this.wholeRun.set(all === 'all'); }
     this.inside.set(ord !== null);
     this.spot.set({ step: n.step, action: ord !== null ? ord - 1 : null });
   }

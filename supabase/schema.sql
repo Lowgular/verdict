@@ -105,6 +105,8 @@ create table public.feature_notes (
   -- a pin on the step's picture, in percent; an older table: alter table public.feature_notes add column x real, add column y real;
   x real check (x is null or (x >= 0 and x <= 100)),
   y real check (y is null or (y >= 0 and y <= 100)),
+  -- the panel open when it was written: network, console (:all for the whole run); an older table: alter table public.feature_notes add column panel text;
+  panel text check (panel is null or panel ~ '^(network|console)(:all)?$'),
   note text not null check (length(btrim(note)) > 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

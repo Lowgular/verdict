@@ -148,6 +148,7 @@ export function cleanNewFeature(input) {
     action: shortText(input.action, 500),
     ordinal: input.ordinal == null || input.ordinal === '' ? null : (() => { const o = Number(input.ordinal); if (!Number.isInteger(o) || o < 1) throw new NotesError(400, 'A note\'s ordinal is a whole number from 1, or none'); return o; })(),
     ...pinOf(input),
+    panel: input.panel == null || input.panel === '' ? null : (() => { const v = String(input.panel); if (!/^(network|console)(:all)?$/.test(v)) throw new NotesError(400, 'A note\'s panel is network or console (:all for the whole run), or none'); return v; })(),
     note: words(input.note),
   };
 }

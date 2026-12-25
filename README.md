@@ -178,8 +178,8 @@ it with a `tests/features`.
 - **The player**: the scenario's verdict and its steps down the side, each read in full (a data table as a
   table), the one you are on with whose browser it was and what the tester saw; its picture as large as it fits
   (the frame the tester took, else the film's last frame of the step). `◀ ▶` (`← →`) go from step to step,
-  switching to the right person's browser by themselves; **Step into** (`↓`) walks the step's actions one by one,
-  as a debugger does, each shown by the film frame just after it with what it acted on outlined; **Step out**
+  switching to the right person's browser by themselves; a step's **chevron** (`↓`) unfolds its actions and walks them one by one,
+  as a debugger does, each shown by the film frame just after it with what it acted on outlined; folded again
   (`↑`, `Esc`). **Play** (`Space`) moves on every few seconds. The **film** (`T`, the clock at the top right) is a
   strip of frames on top, folded by default; a frame shows that moment. **Network** and **Console**, under the
   picture, are folded with their counts (and how many failed): the requests and messages of the step (or the

@@ -557,3 +557,8 @@ rv-ui { display: block; height: 100%; }
 .pv-text .pv-table-data td:first-child { color: var(--v-soft); white-space: nowrap; }
 .pv-text .pv-rest { display: block; margin-top: 4px; color: var(--v-soft); font-family: var(--mono); font-size: 12px; }
 .pv-c-u .soft { margin-right: 1px; }
+
+.pv-twist { flex: 0 0 18px; width: 18px; height: 20px; padding: 0; margin: 0 -2px 0 -6px; border: none; background: none; color: var(--v-soft); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; border-radius: 3px; }
+button.pv-twist:hover { color: var(--v-text); background: var(--v-hover); }
+.pv-twist .ci { font-size: 14px; }
+.pv-actions { margin-left: 45px; }

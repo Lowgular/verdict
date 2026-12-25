@@ -36,7 +36,7 @@ const PLAY_MS = 2500;
 /**
  * The report of a run's features, laid out as an editor: on the left, as VS Code's Testing view, the feature
  * files with their scenarios; in the middle the player of the open scenario — its steps down the side, the
- * picture of the one you are on as large as it fits, ◀ ▶ from step to step, and "step into" to walk its
+ * picture of the one you are on as large as it fits, ◀ ▶ from step to step, and a step's chevron to unfold and walk its
  * actions one by one, as in a debugger; the film (timeline), the requests and the console folded until asked
  * for; on the right the notes, each pinned to a step, an action, or a point of the picture. It shows what
  * `artifacts features` left and plays nothing itself. The address is the scenario, ?person=&step=&action= the spot.
@@ -128,13 +128,6 @@ const PLAY_MS = 2500;
                     </span>
                     <button type="button" class="pv-btn" data-a="next" [disabled]="!s.result || !canNext()" [title]="inside() ? 'Next action (→)' : 'Next step (→)'" (click)="next()"><span class="ci ci-chevron-right"></span></button>
                     <span class="pv-sep"></span>
-                    @if (!inside()) {
-                      <button type="button" class="pv-btn pv-word" data-a="into" [disabled]="!actions().length" [title]="actions().length ? 'Step into: walk this step\\'s ' + actions().length + ' actions one by one (↓)' : 'This step has no actions in ' + (personOf() || 'the') + '\\'s trace'" (click)="stepInto()">
-                        <span class="ci ci-debug-step-into"></span> Step into
-                      </button>
-                    } @else {
-                      <button type="button" class="pv-btn pv-word on" data-a="out" title="Step out: back to the steps (↑ or Esc)" (click)="stepOut()"><span class="ci ci-debug-step-out"></span> Step out</button>
-                    }
                     <button type="button" class="pv-btn" data-a="play" [disabled]="!s.result" [title]="playing() ? 'Stop (Space)' : 'Play: the next ' + (inside() ? 'action' : 'step') + ' every few seconds (Space)'" (click)="togglePlay()">
                       <span class="ci" [class.ci-debug-start]="!playing()" [class.ci-debug-stop]="playing()"></span>
                     </button>
@@ -184,6 +177,11 @@ const PLAY_MS = 2500;
                       @for (st of steps(); track st.n) {
                         <div class="pv-step" [class.on]="st.n === spot()?.step" [attr.data-step]="st.n" (click)="pick(st.n)">
                           <div class="pv-step-head">
+                            @if (actionCount(st); as k) {
+                              <button type="button" class="pv-twist" [attr.data-a]="'twist-' + st.n" [title]="(isOpen(st) ? 'Fold' : 'Unfold') + ' its ' + k + (k === 1 ? ' action' : ' actions') + ' (' + (isOpen(st) ? '↑' : '↓') + ')'" (click)="$event.stopPropagation(); twist(st)">
+                                <span class="ci" [class.ci-chevron-down]="isOpen(st)" [class.ci-chevron-right]="!isOpen(st)"></span>
+                              </button>
+                            } @else { <span class="pv-twist"></span> }
                             <ng-container *ngTemplateOutlet="state; context: { $implicit: stepState(st) }" />
                             <span class="mono pv-n">{{ pad(st.n) }}</span>
                             <span class="pv-text">
@@ -343,7 +341,7 @@ const PLAY_MS = 2500;
           <span class="vsc-si"><span class="ci ci-error"></span> {{ totals().fail }}</span>
           <span class="vsc-si" title="not played yet"><span class="ci ci-circle-large-outline"></span> {{ totals().none }}</span>
           <span class="sp"></span>
-          <span class="vsc-si soft" title="keys">← → step · ↓ into · ↑ out · Space play · T film</span>
+          <span class="vsc-si soft" title="keys">← → step · ↓ unfold · ↑ fold · Space play · T film</span>
           @if (info()!.url) { <span class="vsc-si" title="where the scenarios are played">{{ info()!.url }}</span> }
           <span class="vsc-si" title="notes on this run's scenarios"><span class="ci ci-comment"></span> {{ notes().length }}</span>
           @if (config(); as c) {
@@ -763,6 +761,15 @@ export class FeaturesPage implements OnDestroy {
       this.spot.set({ step: all[i - 1].n, action: null });
       if (this.inside() && this.actions().length) this.spot.set({ step: all[i - 1].n, action: this.actions().length - 1 });
     }
+  }
+  /** How many actions a step has in its person's trace: its chevron says it, and unfolds them. */
+  protected actionCount = (st: Step) => this.traces()[this.ownerOf(st)]?.steps.find((g) => g.n === st.n)?.actions.length ?? 0;
+  protected isOpen = (st: Step) => this.inside() && this.spot()?.step === st.n;
+  /** The chevron: unfolds the step's actions and walks them (its first selected), or folds them again. */
+  protected twist(st: Step) {
+    if (this.isOpen(st)) { this.stepOut(); return; }
+    if (this.spot()?.step !== st.n) { this.moved(); this.inside.set(false); this.spot.set({ step: st.n, action: null }); }
+    this.stepInto();
   }
   protected stepInto() {
     const sp = this.spot();

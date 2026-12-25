@@ -139,10 +139,17 @@ export const readFeaturesApp = (dir) => { try { return fs.readFileSync(path.join
  * of their own. [] when app.md names none.
  */
 export function peopleOf(app) {
+  // only the rows of a table whose first column is headed "Login": other tables (files, data) name no one
   const people = [];
-  for (const line of app.split('\n')) {
-    const m = /^\|\s*`([^`|]+)`\s*\|/.exec(line.trim());
-    if (m && !people.includes(m[1])) people.push(m[1]);
+  let inLogins = false;
+  for (const raw of app.split('\n')) {
+    const line = raw.trim();
+    if (!line.startsWith('|')) { inLogins = false; continue; }
+    const first = line.split('|')[1]?.trim() ?? '';
+    if (/^-+:?$|^:?-+:?$/.test(first)) continue;                       // the separator row
+    if (!first.startsWith('`')) { inLogins = /^logins?$/i.test(first); continue; }
+    const m = /^`([^`|]+)`$/.exec(first);
+    if (inLogins && m && !people.includes(m[1])) people.push(m[1]);
   }
   return people;
 }

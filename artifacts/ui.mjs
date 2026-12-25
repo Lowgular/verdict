@@ -7,12 +7,12 @@ import { parseArgs, wholeNumber } from '../server/args.mjs';
 import { NAME, ROOT, usageError } from '../server/config.mjs';
 import { describeFolder, readSettings, SETTINGS, writeSettings } from '../server/folder.mjs';
 import { readAppNotes, readPrompts } from '../server/prompts.mjs';
-import { checkoutState, claudeArgs, commandLine, defaultModel, login, onPath, runAgent } from './agent.mjs';
+import { allowOf, checkoutState, commandLine, defaultModel, harnessCheck, harnessOf, login, onPath, runAgent } from './agent.mjs';
 import { browserFor } from './browser.mjs';
 
 export const DEFAULT_PARALLEL = 3;
 /** What the agent may use besides its browser. */
-const TOOLS = ['Read', 'Write', 'Bash'];
+const CAPABILITIES = ['read', 'write', 'shell'];
 
 export const ARTIFACTS_UI_HELP = `  Makes the pictures. The folder you are in is the prompts folder: every sub-folder with an index.md is
   a screenshot (its name is the screenshot id), and app.md, when there is one, is about the app.
@@ -26,6 +26,7 @@ export const ARTIFACTS_UI_HELP = `  Makes the pictures. The folder you are in is
   <screenshot id>/actual/<state>.png (the part), actual/window/<state>.png (the whole window),
   actual/result.json and actual/agent.log. Making a folder again replaces its actual/.
   The browser is a setting: VERDICT_BROWSER_MCP = an MCP config file; unset, Playwright's MCP server.
+  So is the agent: VERDICT_HARNESS = a script of harness/ (default claude), or the path of your own.
   Login of the agents: CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY (.env of this tool, or the
   environment), used on a temporary profile; with neither, \`claude\` as it is logged in on this machine.`;
 
@@ -93,16 +94,16 @@ export async function artifactsUi(args, cwd = process.cwd()) {
 
   const app = readAppNotes(dir);
   const who = login();
-  const claude = onPath('claude');
+  const harness = harnessOf();
   const agents = chosen.map((prompt) => {
     const out = path.join(prompt.dir, 'actual');
     return { prompt, out, browser: browserFor(out), log: path.join(out, 'agent.log'), brief: briefFor(prompt, { url, app, out: path.join(prompt.id, 'actual') }) };
   });
-  const argsOf = (a, mcp) => claudeArgs({ model, mcp, tools: [...a.browser.tools, ...TOOLS] });
+  const agentOf = (a, mcp) => ({ harness, model, mcp, allow: allowOf(a.browser.tools, CAPABILITIES) });
   const usesNpx = agents.some((a) => Object.values(a.browser.config.mcpServers).some((s) => s.command === 'npx'));
   const checks = [
     ['the app answers', await answers(url), url],
-    ['claude on PATH', !!claude, claude ?? 'not found: install Claude Code'],
+    harnessCheck(harness),
     ...(usesNpx ? [['npx on PATH, to start the browser', !!onPath('npx'), onPath('npx') ?? 'not found: install Node.js']] : []),
   ];
   const ok = checks.every(([, good]) => good);
@@ -110,11 +111,11 @@ export async function artifactsUi(args, cwd = process.cwd()) {
   if (dryRun) {
     console.log(`# ${NAME} artifacts ui --dry-run: no agent is run, no picture is written.`);
     console.log(`\nPrompts: ${dir}\nApp: ${url}\nAgents: ${agents.length}, ${Math.min(parallel, agents.length)} at a time, on ${model}`);
-    console.log(`Login: ${who ? `${who.name} from ${who.from}, on a profile of its own` : 'as `claude` is logged in on this machine (no token in .env or the environment)'}`);
+    console.log(`Login: ${who ? `${who.name} from ${who.from}, on a profile of its own` : `as \`${harness.name}\` is logged in on this machine (no token in .env or the environment)`}`);
     for (const a of agents) {
       console.log(`\n## ${a.prompt.id} — ${a.prompt.states.length} ${a.prompt.states.length === 1 ? 'state' : 'states'}: ${a.prompt.states.map((s) => s.state).join(', ')}`);
       console.log(`\n### The brief\n\n${a.brief.trimEnd()}`);
-      console.log(`\n### The command\n\n${commandLine({ cwd: dir, who, args: argsOf(a, '<the browser config below, in a file>'), log: path.relative(dir, a.log) })}`);
+      console.log(`\n### The command\n\n${commandLine({ ...agentOf(a, '<the browser config below, in a file>'), cwd: dir, who, log: path.relative(dir, a.log) })}`);
       console.log(`\n### The browser (${a.browser.from})\n\n${JSON.stringify(a.browser.config, null, 2)}`);
     }
     console.log('\n## The preconditions\n');
@@ -141,11 +142,11 @@ export async function artifactsUi(args, cwd = process.cwd()) {
       try {
         fs.rmSync(a.out, { recursive: true, force: true });       // made again, a folder's pictures are replaced
         fs.mkdirSync(path.join(a.out, 'window'), { recursive: true });
-        code = await runAgent({ claude, cwd: dir, brief: a.brief, args: argsOf(a, a.browser.file()), log: a.log, who, children });
+        code = await runAgent({ ...agentOf(a, a.browser.file()), cwd: dir, brief: a.brief, log: a.log, who, children });
       } catch (e) { code = `"${e.message}"`; } finally { a.browser.done(); }
       const { got, missing } = count(a.out, a.prompt.states);
       const minutes = ((Date.now() - started) / 60000).toFixed(1);
-      console.log(`${a.prompt.id}: ${got} of ${a.prompt.states.length} states${missing.length ? ` — missing: ${missing.join(', ')}` : ''} (${minutes} min${code ? `; claude ended with ${code}, see ${path.relative(dir, a.log)}` : ''})`);
+      console.log(`${a.prompt.id}: ${got} of ${a.prompt.states.length} states${missing.length ? ` — missing: ${missing.join(', ')}` : ''} (${minutes} min${code ? `; ${harness.name} ended with ${code}, see ${path.relative(dir, a.log)}` : ''})`);
       results.push({ got, of: a.prompt.states.length });
     }
   };

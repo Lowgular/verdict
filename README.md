@@ -246,8 +246,19 @@ browser" as an [MCP](https://modelcontextprotocol.io) config, and which one is y
 | `VERDICT_BROWSER_MCP` unset | Playwright's MCP server, written to a temporary config for each agent: `npx -y @playwright/mcp@latest --headless --isolated --viewport-size 1920,1080 --output-dir <that folder's actual/>` |
 | `VERDICT_BROWSER_MCP=<file>` | your MCP config JSON file (`{"mcpServers": {…}}`), used as it is; the agent is allowed every tool of every server in it |
 
-Besides its browser an agent may use `Read`, `Write` and `Bash` — to read the prompt's other files, write
+Besides its browser an agent may read, write and use a shell — to read the prompt's other files, write
 `result.json`, and set up data when the steps say so.
+
+## The agent is a setting too
+
+The coding agent the agents run on is a harness: one POSIX shell script of [`harness/`](harness/README.md), so
+verdict is tied to none of them and a harness needs no Node.js.
+
+| | |
+| --- | --- |
+| `VERDICT_HARNESS` unset | `harness/claude.sh`: Claude Code, headless (`claude -p`) |
+| `VERDICT_HARNESS=<name>` | `harness/<name>.sh` |
+| `VERDICT_HARNESS=<path>` | a script of your own that keeps [the contract](harness/README.md) |
 
 ## Notes
 

@@ -10,12 +10,12 @@ import { parseArgs, wholeNumber } from '../server/args.mjs';
 import { NAME, ROOT, usageError } from '../server/config.mjs';
 import { describeFolder, readSettings, SETTINGS, writeSettings } from '../server/folder.mjs';
 import { chooseScenarios, peopleOf, readFeaturesApp, readScenarios, resolveFeaturesDir, stepText } from '../server/features.mjs';
-import { checkoutState, claudeArgs, commandLine, defaultModel, login, onPath, runAgent } from './agent.mjs';
+import { allowOf, checkoutState, commandLine, defaultModel, harnessCheck, harnessOf, login, runAgent } from './agent.mjs';
 import { MCP_CLI, peopleBrowsers } from './browser.mjs';
 import { fill } from './ui.mjs';
 
 export const DEFAULT_PARALLEL = 3;
-const TOOLS = ['Read', 'Write', 'Bash'];
+const CAPABILITIES = ['read', 'write', 'shell'];
 
 export const ARTIFACTS_FEATURES_HELP = `  Plays the scenarios of the feature files and leaves the evidence. The features folder is the one you are
   in when it has *.feature files, else its tests/features or features; its app.md says how to play them
@@ -169,15 +169,15 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
   const checkout = folder.runDir && fs.existsSync(path.join(folder.runDir, 'checkout', '.git')) ? path.join(folder.runDir, 'checkout') : null;
   const people = peopleOf(app);
   const who = login();
-  const claude = onPath('claude');
+  const harness = harnessOf();
   const testers = chosen.map((s) => {
     const browsers = peopleBrowsers(s.dir, people, process.env, { video: !!options.video });
     return { s, out: s.dir, browsers, log: path.join(s.dir, 'agent.log'), brief: briefFor(s, { url, app, out: s.id, browsers, code: checkout ? path.relative(dir, checkout) : '' }) };
   });
-  const argsOf = (t, mcp) => claudeArgs({ model, mcp, tools: [...t.browsers.tools, ...TOOLS], dirs: checkout ? [checkout] : [] });
+  const agentOf = (t, mcp) => ({ harness, model, mcp, allow: allowOf(t.browsers.tools, CAPABILITIES), dirs: checkout ? [checkout] : [] });
   const checks = [
     ['the app answers', await answers(url), url],
-    ['claude on PATH', !!claude, claude ?? 'not found: install Claude Code'],
+    harnessCheck(harness),
     ['the browser (Playwright MCP) installed', fs.existsSync(MCP_CLI), `${MCP_CLI} — run npm install in ${ROOT}`],
   ];
   const ok = checks.every(([, good]) => good);
@@ -186,11 +186,11 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
     console.log(`# ${NAME} artifacts features --dry-run: no tester is run, nothing is written.`);
     console.log(`\nFeatures: ${dir}\nApp: ${url}\nPeople: ${people.length ? people.join(', ') : 'none named in app.md: one browser'}`);
     console.log(`Testers: ${testers.length}, ${Math.min(parallel, testers.length)} at a time, on ${model}`);
-    console.log(`Login: ${who ? `${who.name} from ${who.from}, on a profile of its own` : 'as `claude` is logged in on this machine (no token in .env or the environment)'}`);
+    console.log(`Login: ${who ? `${who.name} from ${who.from}, on a profile of its own` : `as \`${harness.name}\` is logged in on this machine (no token in .env or the environment)`}`);
     for (const t of testers) {
       console.log(`\n## ${t.s.id} — ${stepCount(t.s)} steps${t.s.tags.length ? ` — ${t.s.tags.map((x) => '@' + x).join(' ')}` : ''}`);
       console.log(`\n### The brief\n\n${t.brief.trimEnd()}`);
-      console.log(`\n### The command\n\n${commandLine({ cwd: dir, who, args: argsOf(t, '<the browsers config below, in a file>'), log: path.relative(dir, t.log) })}`);
+      console.log(`\n### The command\n\n${commandLine({ ...agentOf(t, '<the browsers config below, in a file>'), cwd: dir, who, log: path.relative(dir, t.log) })}`);
       console.log(`\n### The browsers (${t.browsers.from})\n\n${JSON.stringify(t.browsers.config, null, 2)}`);
       if (t.browsers.playwright) for (const { person } of t.browsers.people) console.log(`\n${person}'s Playwright config:\n${JSON.stringify(t.browsers.playwright(person), null, 2)}`);
     }
@@ -216,7 +216,7 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
       try {
         fs.rmSync(t.out, { recursive: true, force: true });         // played again, a scenario's evidence is replaced
         fs.mkdirSync(path.join(t.out, 'steps'), { recursive: true });
-        code = await runAgent({ claude, cwd: dir, brief: t.brief, args: argsOf(t, t.browsers.file()), log: t.log, who, children });
+        code = await runAgent({ ...agentOf(t, t.browsers.file()), cwd: dir, brief: t.brief, log: t.log, who, children });
       } catch (e) { code = `"${e.message}"`; } finally { t.browsers.done(); }
       tidy(t.out, t.browsers.people);
       const o = outcome(t.out);
@@ -224,7 +224,7 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
       const minutes = ((Date.now() - started) / 60000).toFixed(1);
       // a tester that ended without a result: the last thing it said is usually why (a limit, a login)
       const why = o.verdict === 'none' ? (() => { try { return fs.readFileSync(t.log, 'utf8').trim().split('\n').pop().slice(0, 200); } catch { return ''; } })() : '';
-      console.log(`${t.s.id}: ${o.verdict === 'none' ? 'no result.json' : o.verdict} — ${passed} of ${stepCount(t.s)} steps passed, ${o.frames} frames, ${o.traces} ${o.traces === 1 ? 'trace' : 'traces'} (${minutes} min${code ? `; claude ended with ${code}, see ${path.relative(dir, t.log)}` : ''})${why ? `\n  ${why}` : ''}`);
+      console.log(`${t.s.id}: ${o.verdict === 'none' ? 'no result.json' : o.verdict} — ${passed} of ${stepCount(t.s)} steps passed, ${o.frames} frames, ${o.traces} ${o.traces === 1 ? 'trace' : 'traces'} (${minutes} min${code ? `; ${harness.name} ended with ${code}, see ${path.relative(dir, t.log)}` : ''})${why ? `\n  ${why}` : ''}`);
       results.push({ s: t.s, verdict: o.verdict });
     }
   };

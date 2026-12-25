@@ -1,11 +1,11 @@
-// The launcher of an agent: Claude Code, headless, given a brief, a browser (an MCP config) and a few tools.
-// What it says goes to a log file. It knows nothing of screenshots: artifacts/ui.mjs does.
+// The launcher of an agent: a harness (a shell script of harness/: Claude Code by default), headless, given a
+// brief, a browser (an MCP config) and a few capabilities. What it says goes to a log file. It knows nothing of screenshots: artifacts/ui.mjs does.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { dotEnv, NAME, setting } from '../server/config.mjs';
+import { dotEnv, NAME, ROOT, setting } from '../server/config.mjs';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 const LOGINS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
@@ -40,29 +40,60 @@ export function login(env = process.env) {
 
 export const quote = (s) => (/^[A-Za-z0-9_\/.:=@%+,-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 
-/** The arguments of `claude` for one agent, without the brief. */
-export function claudeArgs({ model, mcp, tools, dirs = [] }) {
-  return ['--model', model, '--mcp-config', mcp, '--strict-mcp-config', '--allowedTools', tools.join(' '), ...dirs.flatMap((d) => ['--add-dir', d])];
+/** The shell the harness scripts run in: POSIX sh, wherever PATH points. */
+const SH = '/bin/sh';
+
+/**
+ * The harness an agent runs on: a shell script of harness/ (VERDICT_HARNESS names one, default claude), or a
+ * script of one's own (VERDICT_HARNESS is then its path). The contract every harness keeps is in harness/README.md.
+ */
+export function harnessOf(env = process.env) {
+  const name = setting('VERDICT_HARNESS', env) || 'claude';
+  const script = name.includes('/') || name.endsWith('.sh') ? path.resolve(name) : path.join(ROOT, 'harness', `${name}.sh`);
+  return { name: path.basename(name, '.sh'), script };
 }
 
-/** The command as a person would type it, the brief and the token left out. */
-export function commandLine({ cwd, who, args, log }) {
-  const env = who ? `CLAUDE_CONFIG_DIR=<a temporary folder> ${who.name}=<from ${who.from}> \\\n  ` : '';
-  return `cd ${quote(cwd)}\n${env}claude -p "<the brief above>" ${args.map(quote).join(' ')} < /dev/null > ${quote(log)}`;
+/** Is what the harness needs there? [what, there, where — or how to get it], from `<harness> check`. */
+export function harnessCheck(harness, env = process.env) {
+  if (!fs.existsSync(harness.script)) return [`the harness ${harness.name}`, false, `${harness.script}: no such script`];
+  const r = spawnSync(SH, [harness.script, 'check'], { env, encoding: 'utf8' });
+  const [what, detail = ''] = (r.stdout || r.stderr || '').trim().split('\t');
+  return [what || `the harness ${harness.name}`, r.status === 0, detail];
+}
+
+/** What a harness may let its agent do, from the browser's MCP tools and the plain capabilities. */
+export const allowOf = (mcpTools, capabilities) => [...mcpTools.map((t) => `mcp:${t.replace(/^mcp__/, '')}`), ...capabilities];
+
+function harnessEnv({ model, mcp, allow, dirs = [], who, prompt, dry }) {
+  return {
+    ...process.env,
+    VERDICT_MODEL: model, VERDICT_MCP_CONFIG: mcp, VERDICT_ALLOW: allow.join(' '), VERDICT_ADD_DIRS: dirs.join(path.delimiter),
+    ...(prompt ? { VERDICT_PROMPT_FILE: prompt } : {}),
+    ...(who ? { VERDICT_LOGIN: who.name, VERDICT_LOGIN_FROM: who.from, ...(dry ? {} : { [who.name]: who.value }) } : {}),
+    ...(dry ? { VERDICT_DRY: '1' } : {}),
+  };
+}
+
+/** The command as a person would type it, as the harness prints it: the brief and the token left out. */
+export function commandLine({ harness, cwd, who, model, mcp, allow, dirs, log }) {
+  const r = spawnSync(SH, [harness.script], { cwd, env: harnessEnv({ model, mcp, allow, dirs, who, dry: true }), encoding: 'utf8' });
+  const line = r.status === 0 ? r.stdout.trimEnd() : `${harness.script}: ${(r.stderr || '').trim() || `ended with ${r.status}`}`;
+  return `cd ${quote(cwd)}\n${line} > ${quote(log)}`;
 }
 
 /**
- * Runs one agent to its end. What it says goes to `log`.
- * @returns {Promise<number>} claude's exit code
+ * Runs one agent to its end, on the harness: the brief goes in a file, what it says to `log`.
+ * @returns {Promise<number>} the harness's exit code
  */
-export async function runAgent({ claude, cwd, brief, args, log, who = login(), children }) {
-  const profile = who ? fs.mkdtempSync(path.join(os.tmpdir(), `${NAME}-claude-`)) : null;
-  const env = { ...process.env, ...(who ? { CLAUDE_CONFIG_DIR: profile, [who.name]: who.value } : {}) };
+export async function runAgent({ harness, cwd, brief, model, mcp, allow, dirs, log, who = login(), children }) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `${NAME}-brief-`));
+  const prompt = path.join(tmp, 'brief.md');
+  fs.writeFileSync(prompt, brief);
   fs.mkdirSync(path.dirname(log), { recursive: true });
   const out = fs.createWriteStream(log);
   try {
     return await new Promise((resolve, reject) => {
-      const child = spawn(claude, ['-p', brief, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(SH, [harness.script], { cwd, env: harnessEnv({ model, mcp, allow, dirs, who, prompt }), stdio: ['ignore', 'pipe', 'pipe'] });
       children?.add(child);
       child.stdout.pipe(out, { end: false }); child.stderr.pipe(out, { end: false });
       child.on('error', reject);
@@ -70,6 +101,6 @@ export async function runAgent({ claude, cwd, brief, args, log, who = login(), c
     });
   } finally {
     await new Promise((done) => out.end(done));
-    if (profile) fs.rmSync(profile, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 }

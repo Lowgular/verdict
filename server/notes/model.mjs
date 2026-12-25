@@ -117,6 +117,7 @@ export const CODE = { table: 'code_notes', cleanNew: cleanNewCode, cleanPatch: c
 //   step_text   the step's words when the note was made, so the note keeps its sense if the file changes
 //   person      whose browser (and trace) the note is about, or null
 //   action      the trace's action that was selected when the note was made ("Click getByRole('button', …)"), or null
+//   ordinal     that action's place inside its step's group (1 = the first), so two actions alike are told apart; or null
 //   note        the reviewer's words, exactly as typed
 
 const scenarioId = (v) => {
@@ -137,6 +138,7 @@ export function cleanNewFeature(input) {
     step, step_text: step === null ? null : shortText(input.step_text, 2000),
     person: shortText(input.person, 120),
     action: shortText(input.action, 500),
+    ordinal: input.ordinal == null || input.ordinal === '' ? null : (() => { const o = Number(input.ordinal); if (!Number.isInteger(o) || o < 1) throw new NotesError(400, 'A note\'s ordinal is a whole number from 1, or none'); return o; })(),
     note: words(input.note),
   };
 }

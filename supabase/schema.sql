@@ -100,6 +100,8 @@ create table public.feature_notes (
   step_text text,
   person text,
   action text,
+  -- the action's place inside its step's group; an older table: alter table public.feature_notes add column ordinal integer;
+  ordinal integer check (ordinal is null or ordinal >= 1),
   note text not null check (length(btrim(note)) > 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

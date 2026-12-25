@@ -475,3 +475,11 @@ rv-ui { display: block; height: 100%; }
 .vsc .empty { background: var(--v-side); border-color: var(--v-border); color: var(--v-text); }
 .ex-link { font-size: 12px; width: 14px; text-align: center; flex: 0 0 auto; color: var(--v-link); opacity: 0.85; cursor: help; }
 .ex-modes button:disabled { opacity: 0.6; cursor: default; }
+
+/* features: the bar above the trace — what is selected in it */
+.fv-stepbar { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 10px; border-bottom: 1px solid var(--vsc-border, #3c3c3c); font-size: 12px; overflow: hidden; white-space: nowrap; }
+.fv-stepbar .fv-sb-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.fv-stepbar .fv-sb-note { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; }
+.fv-stepbar .fv-sb-add { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--vsc-border, #3c3c3c); background: transparent; color: inherit; border-radius: 3px; padding: 1px 8px; cursor: pointer; font: inherit; }
+.fv-stepbar .fv-sb-add:hover { background: rgba(127, 127, 127, .15); }
+.fv-thumb { display: block; max-width: 100%; max-height: 90px; margin: 4px 0; border: 1px solid var(--vsc-border, #3c3c3c); border-radius: 3px; cursor: zoom-in; object-fit: cover; object-position: top; }

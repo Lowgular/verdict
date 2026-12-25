@@ -84,23 +84,11 @@ const url = (id: string, file: string) => `/files/${id.split('/').map(encodeURIC
                     <div [class]="'ex-row fv-tc' + (r.scenario!.id === scenario()?.id ? ' on' : '')" [style.padding-left.px]="6 + r.depth * 8"
                          [attr.title]="r.scenario!.name + (r.scenario!.result ? '\n\n' + (r.scenario!.result!.verdict ?? '') + ' — ' + r.scenario!.result!.summary : '\n\nnot played yet')"
                          [attr.data-id]="r.scenario!.id" (click)="go(r.scenario!.id)">
-                      <span class="ci ex-twist" [class.ci-chevron-down]="r.open" [class.ci-chevron-right]="!r.open"></span>
-                      <ng-container *ngTemplateOutlet="state; context: { $implicit: r.state }" />
-                      <span class="ex-name">{{ r.label }}</span>
-                      @if (scenarioCounts().get(r.scenario!.id); as k) { <span class="ex-notes" [title]="k + (k === 1 ? ' note' : ' notes')"><span class="ci ci-comment"></span>{{ k }}</span> }
-                    </div>
-                  } @else if (r.kind === 'step') {
-                    <div [class]="'ex-row fv-tstep s-' + r.state + (r.step!.n === picked() ? ' on' : '')" [style.padding-left.px]="6 + r.depth * 8"
-                         [attr.title]="r.step!.text + (r.step!.played?.note ? '\n\n' + r.step!.played!.note : '')" [attr.data-n]="r.step!.n" (click)="pickStep(r.step!)">
                       <span class="ex-twist"></span>
                       <ng-container *ngTemplateOutlet="state; context: { $implicit: r.state }" />
-                      <span class="fv-n">{{ r.step!.n }}</span>
                       <span class="ex-name">{{ r.label }}</span>
-                      @if (stepNotes().get(r.step!.n); as k) { <span class="ex-notes" [title]="k + (k === 1 ? ' note' : ' notes')"><span class="ci ci-comment"></span>{{ k }}</span> }
-                      @if (r.step!.played?.person; as who) { <span class="fv-who">{{ who }}</span> }
-                      @if (r.step!.played?.frame) {
-                        <button type="button" class="ib fv-frame" title="The frame of this step" (click)="$event.stopPropagation(); frame.set(frameSrc(scenario()!, r.step!.played!.frame!))"><span class="ci ci-device-camera"></span></button>
-                      }
+                      @if (r.scenario!.result; as res) { <span class="fv-tally" [title]="passed(r.scenario!) + ' of ' + res.steps.length + ' steps passed'">{{ passed(r.scenario!) }}/{{ res.steps.length }}</span> }
+                      @if (scenarioCounts().get(r.scenario!.id); as k) { <span class="ex-notes" [title]="k + (k === 1 ? ' note' : ' notes')"><span class="ci ci-comment"></span>{{ k }}</span> }
                     </div>
                   } @else {
                     <div [class]="'ex-row ' + r.kind + (r.kind === 'file' && r.feature === feature() ? ' fv-here' : '')" [style.padding-left.px]="6 + r.depth * 8"
@@ -159,6 +147,28 @@ const url = (id: string, file: string) => `/files/${id.split('/').map(encodeURIC
                     <p><code>{{ info()!.name }} artifacts features {{ s.id }}</code></p>
                   </div>
                 } @else {
+                  @if (tab() === 'trace') {
+                    <div class="fv-stepbar" data-k="stepbar">
+                      @if (current(); as st) {
+                        <ng-container *ngTemplateOutlet="state; context: { $implicit: st.played?.status ?? 'none' }" />
+                        <span class="mono">Step {{ pad(st.n) }}</span>
+                        <span class="fv-sb-text" [title]="st.text">{{ st.text.split('\n')[0] }}</span>
+                        @if (selection().ordinal; as o) { <span class="soft mono" [title]="selection().action ?? ''">· action {{ o }}</span> }
+                        @if (st.played?.note; as tn) { <span class="soft fv-sb-note" [title]="tn">{{ tn }}</span> }
+                        <span class="sp"></span>
+                        @if (st.played?.frame) {
+                          <button type="button" class="ib" title="The frame of this step" (click)="frame.set(frameSrc(s, st.played!.frame!))"><span class="ci ci-device-camera"></span></button>
+                        }
+                      } @else {
+                        <span class="soft">Select a step or an action in the trace: its verdict and the tester's note show here.</span>
+                        <span class="sp"></span>
+                      }
+                      <button type="button" class="ib" title="Copy a link to what is selected" data-a="copy-link" (click)="copyLink()"><span class="ci" [class.ci-link]="!copied()" [class.ci-check]="copied()"></span></button>
+                      @if (canEdit()) {
+                        <button type="button" class="fv-sb-add" title="A note on what is selected (or on the scenario, when nothing is)" data-a="note-here" (click)="compose()"><span class="ci ci-comment"></span> Note</button>
+                      }
+                    </div>
+                  }
                   <div class="fv-only">
                     @if (tab() === 'video' && videoSrc(); as v) {
                       <div class="fv-video"><video [src]="v" controls preload="auto"></video></div>
@@ -182,7 +192,7 @@ const url = (id: string, file: string) => `/files/${id.split('/').map(encodeURIC
             <aside class="vsc-side vsc-notes">
               <div class="sb-title"><span>Notes</span><span class="sb-count">{{ scenarioNotes().length }}</span><span class="sp"></span>
                 @if (scenario() && canEdit()) {
-                  <button type="button" class="ib" title="A note on the scenario as a whole" data-a="note-scenario" (click)="compose(null)"><span class="ci ci-add"></span></button>
+                  <button type="button" class="ib" title="A note on what is selected in the trace" data-a="note-scenario" (click)="compose()"><span class="ci ci-add"></span></button>
                 }
               </div>
               @if (notesError(); as e) { <p class="vsc-error">{{ e }}</p> }
@@ -194,14 +204,13 @@ const url = (id: string, file: string) => `/files/${id.split('/').map(encodeURIC
                       <button type="button" class="ib" title="Cancel (Esc)" (click)="composing.set(null)"><span class="ci ci-close"></span></button>
                     </div>
                     <div class="cn-where">
-                      @if (c.step !== null) { <span class="mono">Step {{ pad(c.step) }}</span> <span class="soft fv-line">{{ stepText(c.step) }}</span> }
+                      @if (selection().step !== null) { <span class="mono">Step {{ pad(selection().step!) }}</span> <span class="soft fv-line">{{ stepText(selection().step!) }}</span> }
                       @else { <span>The scenario as a whole</span> }
                     </div>
-                    @if (traceAction(); as act) {
-                      <label class="fv-act"><input type="checkbox" [checked]="withAction()" (change)="withAction.set(!withAction())" data-a="with-action" />
-                        with the action <span class="mono">{{ act.title }}</span> <span class="soft">({{ act.person }})</span></label>
+                    @if (selection().action; as a) {
+                      <div class="fv-action"><span class="ci ci-list-ordered"></span> {{ selection().ordinal }}. {{ a }} <span class="soft">({{ person() }})</span></div>
                     } @else {
-                      <p class="soft fv-hint">Select an action in the trace to tie the note to it too.</p>
+                      <p class="soft fv-hint">The note goes on what is selected in the trace: select another step or action to move it.</p>
                     }
                     <rv-note-form (save)="add($event)" (cancel)="composing.set(null)" />
                   </div>
@@ -219,7 +228,8 @@ const url = (id: string, file: string) => `/files/${id.split('/').map(encodeURIC
                       }
                     </div>
                     @if (n.step_text) { <div class="cn-snip fv-line" [title]="n.step_text">{{ n.step_text }}</div> }
-                    @if (n.action) { <div class="fv-action" [title]="n.action"><span class="ci ci-list-ordered"></span> {{ n.action }}</div> }
+                    @if (n.action) { <div class="fv-action" [title]="n.action"><span class="ci ci-list-ordered"></span> @if (n.ordinal) {{{ n.ordinal }}. }{{ n.action }}</div> }
+                    @if (noteFrame(n); as f) { <img class="fv-thumb" [src]="f" alt="" title="The frame of its step" (click)="$event.stopPropagation(); frame.set(f)" /> }
                     @if (editing() === n.id) {
                       <rv-note-form [text]="n.note" (click)="$event.stopPropagation()" (save)="saveEdit(n, $event)" (cancel)="editing.set(null)" />
                     } @else {
@@ -228,7 +238,7 @@ const url = (id: string, file: string) => `/files/${id.split('/').map(encodeURIC
                   </div>
                 } @empty {
                   @if (!composing()) {
-                    <p class="cn-empty">No notes on this scenario yet. Click a step in the tree to write one on it — with the action selected in the trace, when there is one — or <b>+</b> for the scenario as a whole.</p>
+                    <p class="cn-empty">No notes on this scenario yet. Select a step or an action in the trace and press <b>Note</b>: the note remembers that spot, and clicking it takes you back there.</p>
                   }
                 }
               </div>
@@ -283,10 +293,12 @@ export class FeaturesPage implements OnDestroy {
   protected readonly canEdit = computed(() => this.notesReadable() && !!this.config());
   protected mine = (n: FeatureNote) => this.canEdit() && n.reviewer === this.config()?.reviewer;
   /** A note being written: on a step, or (null) on the scenario as a whole. */
-  protected readonly composing = signal<{ step: number | null } | null>(null);
-  /** The action selected in the trace while a note is written, and whether the note takes it. */
-  protected readonly traceAction = signal<{ person: string; title: string } | null>(null);
-  protected readonly withAction = signal(true);
+  protected readonly composing = signal<true | null>(null);
+  /** What is selected in the trace: a step's group, or an action inside one (its place in the group, its words). */
+  protected readonly selection = signal<{ step: number | null; ordinal: number | null; action: string | null }>({ step: null, ordinal: null, action: null });
+  protected readonly current = computed(() => { const n = this.selection().step; return n === null ? null : this.steps().find((st) => st.n === n) ?? null; });
+  protected readonly copied = signal(false);
+  private wantOrdinal: number | null = null;
   protected readonly editing = signal<string | null>(null);
   protected readonly activeNote = signal<string | null>(null);
   private wantAction: string | null = null;
@@ -350,10 +362,6 @@ export class FeaturesPage implements OnDestroy {
       if (open) for (const s of scenarios) {
         const here = s.id === this.scenario()?.id;
         rows.push({ kind: 'scenario', key: 's:' + s.id, path: s.id, label: s.name, depth: parts.length, state: this.stateOf(s), scenario: s, open: here });
-        // the open scenario unfolds its steps, as the Playwright extension does a test's
-        if (here) for (const st of this.steps()) {
-          rows.push({ kind: 'step', key: 't:' + s.id + ':' + st.n, path: s.id + '#' + st.n, label: st.text.split('\n')[0], depth: parts.length + 1, state: (st.played?.status ?? 'none') as State, step: st });
-        }
       }
     }
     return rows;
@@ -435,7 +443,20 @@ export class FeaturesPage implements OnDestroy {
     // the report is read again when the page comes back into view: what was played meanwhile shows up
     window.addEventListener('focus', this.reread);
     void this.startTraceViewer();
-    this.actionTimer = setInterval(() => { if (this.composing()) this.readAction(); }, 600);
+    this.actionTimer = setInterval(() => this.readSelection(), 500);
+    // a link: ?person=&step=&action= selects that spot once the trace is there
+    effect(() => {
+      const s = this.scenario();
+      if (!s?.result) return;
+      untracked(() => {
+        const q = this.router.parseUrl(this.router.url).queryParams;
+        const step = q['step'] ? Number(q['step']) : null, ord = q['action'] ? Number(q['action']) : null;
+        if (step === null || !Number.isInteger(step)) return;
+        this.wantStep = step; this.wantOrdinal = ord && Number.isInteger(ord) ? ord : null;
+        if (q['person'] && this.people().includes(q['person']) && q['person'] !== this.person()) { this.person.set(q['person']); return; }
+        this.selectInTrace();
+      });
+    });
   }
   private actionTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -518,7 +539,7 @@ export class FeaturesPage implements OnDestroy {
   /** A step: its person's trace, and in it the step's group (the tester opened one per step, "08 · …"). */
   protected pickStep(st: Step, write = true) {
     this.picked.set(st.n);
-    if (write && this.canEdit()) this.compose(st.n);
+    if (write && this.canEdit()) this.compose();
     this.wantStep = st.n;
     const who = st.played?.person;
     if (this.tab() !== 'trace') this.tab.set('trace');
@@ -558,6 +579,22 @@ export class FeaturesPage implements OnDestroy {
       for (const type of ['mousedown', 'mouseup', 'click']) row.dispatchEvent(new view.MouseEvent(type, { bubbles: true, cancelable: true, view, button: 0 }));
       row.scrollIntoView({ block: 'nearest' });
       this.wantStep = null;
+      if (this.wantOrdinal !== null) {
+        const ord = this.wantOrdinal;
+        this.wantOrdinal = null;
+        const twisty = row.querySelector<HTMLElement>('.codicon-chevron-right');
+        twisty?.dispatchEvent(new view.MouseEvent('click', { bubbles: true, cancelable: true, view, button: 0 }));
+        const pickChild = (left: number) => {
+          const rows = [...doc!.querySelectorAll<HTMLElement>('.tree-view-entry')];
+          const g = rows.indexOf(row);
+          const target = g >= 0 ? rows[g + ord] : undefined;
+          if (!target) { if (left > 0) this.selectTry = setTimeout(() => pickChild(left - 1), 200); return; }
+          for (const type of ['mousedown', 'mouseup', 'click']) target.dispatchEvent(new view.MouseEvent(type, { bubbles: true, cancelable: true, view, button: 0 }));
+          target.scrollIntoView({ block: 'nearest' });
+        };
+        this.selectTry = setTimeout(() => pickChild(15), 200);
+        return;
+      }
       if (this.wantAction !== null) {
         // a note's action: inside the group just opened
         const twisty = row.querySelector<HTMLElement>('.codicon-chevron-right');
@@ -573,30 +610,63 @@ export class FeaturesPage implements OnDestroy {
   protected pad = (n: number) => String(n).padStart(2, '0');
   protected stepText = (n: number) => this.steps().find((st) => st.n === n)?.text.split('\n')[0] ?? '';
 
-  /** Starts a note: on a step, or (null) on the scenario as a whole. */
-  protected compose(step: number | null) {
+  /** Starts a note on what is selected in the trace (the scenario as a whole when nothing is). */
+  protected compose() {
     this.editing.set(null);
     this.activeNote.set(null);
-    this.withAction.set(true);
-    this.composing.set({ step });
+    if (!this.notesOpen()) this.toggleNotes();
+    this.composing.set(true);
   }
 
-  /** The action selected in the trace now, if it is an action and not a step's group. */
-  private readAction() {
+  /** What is selected in the trace now: a step's group, or an action and its place inside its group. The address
+   *  follows it (?person=&step=&action=), so a link to the page is a link to that spot. */
+  private readSelection() {
     const doc = this.traceFrame()?.nativeElement.contentDocument;
-    const title = actionText(doc?.querySelector('.tree-view-entry.selected .action-title'));
-    this.traceAction.set(title && !STEP_GROUP.test(title) ? { person: this.person(), title } : null);
+    const rows = doc ? [...doc.querySelectorAll<HTMLElement>('.tree-view-entry')] : [];
+    const at = rows.findIndex((r) => r.classList.contains('selected'));
+    let next: { step: number | null; ordinal: number | null; action: string | null } = { step: null, ordinal: null, action: null };
+    if (at >= 0) {
+      const title = actionText(rows[at].querySelector('.action-title'));
+      const groupNo = (t: string) => { const m = /^(?:[✓✗○]\s*)?(\d{2}) ·/.exec(t); return m ? Number(m[1]) : null; };
+      const own = groupNo(title);
+      if (own !== null) next = { step: own, ordinal: null, action: null };
+      else {
+        let g = at - 1;
+        while (g >= 0 && groupNo(actionText(rows[g].querySelector('.action-title'))) === null) g--;
+        if (g >= 0) next = { step: groupNo(actionText(rows[g].querySelector('.action-title'))), ordinal: at - g, action: title };
+        else next = { step: null, ordinal: null, action: title || null };
+      }
+    }
+    const was = this.selection();
+    if (was.step === next.step && was.ordinal === next.ordinal && was.action === next.action) return;
+    this.selection.set(next);
+    const s = this.scenario();
+    if (s && next.step !== null && this.wantStep === null) {
+      const query: Record<string, string> = { person: this.person(), step: String(next.step) };
+      if (next.ordinal) query['action'] = String(next.ordinal);
+      const tree = this.router.createUrlTree(this.views.commands('features', ...s.id.split('/')), { queryParams: query });
+      void this.router.navigateByUrl(tree, { replaceUrl: true });
+    }
   }
+
+  protected async copyLink() {
+    try { await navigator.clipboard.writeText(location.href); this.copied.set(true); setTimeout(() => this.copied.set(false), 1500); } catch { /* no clipboard */ }
+  }
+  protected noteFrame = (n: FeatureNote) => {
+    const s = this.scenario();
+    const f = n.step === null ? null : s?.result?.steps.find((x) => Number(x.n) === n.step)?.frame;
+    return s && f ? this.frameSrc(s, f) : null;
+  };
 
   protected async add(text: string) {
     const s = this.scenario(), c = this.composing();
     if (!s || !c) return;
-    const act = this.withAction() ? this.traceAction() : null;
-    const step = c.step === null ? null : this.steps().find((st) => st.n === c.step) ?? null;
+    const sel = this.selection();
+    const step = sel.step === null ? null : this.steps().find((st) => st.n === sel.step) ?? null;
     try {
       const note = await this.api.createFeatureNote({
-        scenario: s.id, feature: s.file, step: c.step, step_text: step ? step.text : null,
-        person: act?.person ?? step?.played?.person ?? null, action: act?.title ?? null, note: text,
+        scenario: s.id, feature: s.file, step: sel.step, step_text: step ? step.text : null,
+        person: this.person() || step?.played?.person || null, action: sel.action, ordinal: sel.action ? sel.ordinal : null, note: text,
       });
       this.composing.set(null);
       this.activeNote.set(note.id);
@@ -628,13 +698,12 @@ export class FeaturesPage implements OnDestroy {
     if (this.editing() === n.id) return;
     this.activeNote.set(n.id);
     this.composing.set(null);
-    this.wantAction = n.action;
-    const st = n.step !== null ? this.steps().find((x) => x.n === n.step) : undefined;
-    if (n.person && this.people().includes(n.person) && n.person !== this.person()) {
-      this.picked.set(n.step); this.wantStep = n.step; this.person.set(n.person);   // traceLoaded() selects it
-      return;
-    }
-    if (st) this.pickStep(st, false); else { this.wantStep = null; this.selectInTrace(); }
+    this.wantAction = n.ordinal ? null : n.action;
+    this.wantOrdinal = n.ordinal ?? null;
+    this.wantStep = n.step;
+    if (this.tab() !== 'trace') this.tab.set('trace');
+    if (n.person && this.people().includes(n.person) && n.person !== this.person()) { this.person.set(n.person); return; }   // traceLoaded() selects it
+    this.selectInTrace();
   }
 
   protected switchTheme() {

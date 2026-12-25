@@ -70,9 +70,11 @@ export interface FeatureNote {
   step_text: string | null;
   person: string | null;
   action: string | null;
+  /** The action's place inside its step's group, 1 = the first. */
+  ordinal?: number | null;
   note: string;
   created_at?: string;
   updated_at?: string;
 }
 
-export type NewFeatureNote = Pick<FeatureNote, 'scenario' | 'feature' | 'step' | 'step_text' | 'person' | 'action' | 'note'>;
+export type NewFeatureNote = Pick<FeatureNote, 'scenario' | 'feature' | 'step' | 'step_text' | 'person' | 'action' | 'ordinal' | 'note'>;

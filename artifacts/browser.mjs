@@ -68,7 +68,7 @@ export const serverOf = (person) => `browser_${person.replace(/[^A-Za-z0-9_]/g, 
  * @param {string[]} people the logins of app.md; none: one browser, "browser"
  * @returns {{ from, config, tools, people: Array<{ person, server }>, file: () => string, done: () => void }}
  */
-export function peopleBrowsers(out, people, env = process.env, { video = false } = {}) {
+export function peopleBrowsers(out, people, env = process.env, { video = false, network = null } = {}) {
   const given = setting('VERDICT_BROWSER_MCP', env);
   if (given) {
     const b = browserFor(out, env);
@@ -85,6 +85,7 @@ export function peopleBrowsers(out, people, env = process.env, { video = false }
     },
     outputDir: path.join(out, '.tmp', person),
     capabilities: ['devtools'],
+    ...(network && (network.blockedOrigins.length || network.allowedOrigins.length) ? { network } : {}),
   });
   const list = who.map((person) => ({ person, server: person === 'browser' ? 'browser' : serverOf(person) }));
   const config = { mcpServers: Object.fromEntries(list.map(({ person, server }) => [server, mcp('--config', `<${person}'s Playwright config>`)])) };

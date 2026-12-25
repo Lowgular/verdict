@@ -12,6 +12,7 @@ import { describeFolder, readSettings, SETTINGS, writeSettings } from '../server
 import { chooseScenarios, peopleOf, readFeaturesApp, readScenarios, resolveFeaturesDir, stepText } from '../server/features.mjs';
 import { allowOf, checkoutState, commandLine, defaultModel, harnessCheck, harnessOf, login, runAgent } from './agent.mjs';
 import { MCP_CLI, peopleBrowsers } from './browser.mjs';
+import { blockedBy, chooseEnvironment, ENV_FILE, findEnvironments, guardScenarios, withTokens } from '../server/environments.mjs';
 import { fill } from './ui.mjs';
 
 export const DEFAULT_PARALLEL = 3;
@@ -23,7 +24,13 @@ export const ARTIFACTS_FEATURES_HELP = `  Plays the scenarios of the feature fil
   <feature | scenario>…   only these: a feature's name (list), or a scenario, "<feature>/<its name, or the
                           start of it, in lowercase-with-dashes>" (default: every scenario)
   --tag <tag>         only the scenarios with this tag (core, @open, …); may be given more than once
-  --url <address>     where the app is running. Remembered in ./${SETTINGS} of the features folder.
+  --env <name>        the environment to play on, from ${ENV_FILE} in the features folder or above it: its
+                      tokens ({{app}}, {{api}}…) fill app.md and the steps, and its guard decides which
+                      scenarios may run, whether --confirm is needed and which origins the browsers may not
+                      reach. Default: the one remembered in ./${SETTINGS}, else the file's "default".
+  --confirm <name>    needed when the environment's guard says "confirm": its name, typed again
+  --url <address>     where the app is running ({{app}}). Without ${ENV_FILE} it is remembered in
+                      ./${SETTINGS}; with it, it overrides the environment's app for this run only.
   --parallel <n>      how many testers run at a time (default ${DEFAULT_PARALLEL})
   --model <model>     the model the testers run on (default: VERDICT_MODEL, else ${defaultModel({ DOTENV: 'off' })})
   --video             record a video of each person's browser too (the trace is always recorded)
@@ -34,7 +41,8 @@ export const ARTIFACTS_FEATURES_HELP = `  Plays the scenarios of the feature fil
   page before and after, under a group per step) and agent.log. Playing a scenario again replaces its folder.`;
 
 /** The brief of one scenario. `out`: where it saves, relative to the features folder. */
-export function briefFor(s, { url, app, out, browsers, code = '' }) {
+export function briefFor(s, { url, app, out, browsers, code = '', tokens = { app: url }, env = '' }) {
+  const t = (text) => withTokens(text, tokens, s.file, env);
   let n = 0;
   const line = (step, background) => `${String(++n).padStart(2, '0')}. ${stepText(step)}${background ? '   (background)' : ''}`;
   const steps = [
@@ -48,9 +56,9 @@ export function briefFor(s, { url, app, out, browsers, code = '' }) {
     tags: s.tags.length ? s.tags.map((t) => '@' + t).join(' ') : 'no tags',
     browsers: browsers.people.map(({ person, server }) => `  - ${person}: the tools of \`${server}\``).join('\n'),
     app: app.trim() || 'Nothing more was written about the app: the steps say what is needed.',
-    feature: [s.featureName, s.featureText].filter(Boolean).join('\n'),
-    rule: s.rule ? `Rule: ${s.rule}\n${s.ruleText}` : '',
-    steps,
+    feature: t([s.featureName, s.featureText].filter(Boolean).join('\n')),
+    rule: s.rule ? t(`Rule: ${s.rule}\n${s.ruleText}`) : '',
+    steps: t(steps),
   });
 }
 
@@ -132,9 +140,14 @@ function outcome(out) {
   return { verdict: ['pass', 'fail', 'blocked'].includes(r.verdict) ? r.verdict : 'none', steps, frames, traces };
 }
 
+/** Adds what verdict knows (the environment) to a tester's result.json, when there is one. */
+function stamp(file, facts) {
+  try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); fs.writeFileSync(file, JSON.stringify({ ...r, ...facts }, null, 2) + '\n'); } catch { /* no result: nothing to add to */ }
+}
+
 /** @returns {Promise<number>} the exit code */
 export async function artifactsFeatures(args, cwd = process.cwd()) {
-  const spec = { '--url': true, '--parallel': true, '--model': true, '--dry-run': false, '--tag': true, '--video': false };
+  const spec = { '--url': true, '--env': true, '--confirm': true, '--parallel': true, '--model': true, '--dry-run': false, '--tag': true, '--video': false };
   // --tag may be given more than once
   const tags = [];
   const rest = [];
@@ -155,24 +168,52 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
   if (unknown.length) throw usageError(`no feature or scenario ${unknown.map((u) => `"${u}"`).join(', ')} here (features: ${[...new Set(all.map((s) => s.feature))].join(', ')})`);
   if (!chosen.length) throw usageError(`no scenario has the tag${tags.length > 1 ? 's' : ''} ${tags.join(', ')}`);
 
-  const remembered = readSettings(dir).url;
-  const url = (options.url ?? remembered).replace(/\/+$/, '');
-  if (!url) throw usageError(`where is the app running? Nothing is remembered in ${path.join(dir, SETTINGS)} yet: add --url <address>`);
+  // where: an environment of .verdict/environments.json, when the repo has one; else --url, remembered
+  const envs = findEnvironments(dir);
+  if (options.env !== undefined && !envs) throw usageError(`--env needs ${ENV_FILE} in ${dir} or a folder above it`);
+  if (options.confirm !== undefined && !envs) throw usageError(`--confirm is for an environment of ${ENV_FILE}`);
+  const settings = readSettings(dir);
+  const env = envs ? chooseEnvironment(envs, options.env ?? settings.env) : null;
+  const remembered = env ? '' : settings.url;
+  const url = (options.url ?? env?.tokens.app ?? remembered ?? '').replace(/\/+$/, '');
+  if (!url) throw usageError(env ? `the environment "${env.name}" has no tokens.app in ${envs.file}: add it, or --url <address>` : `where is the app running? Nothing is remembered in ${path.join(dir, SETTINGS)} yet: add --url <address>`);
   if (!/^https?:\/\/[^\s/]+/.test(url)) throw usageError(`--url takes an address like http://localhost:8065, not "${url}"`);
-  if (url !== remembered && !dryRun) {
-    writeSettings(dir, { url });
-    console.error(`${NAME}: remembered in ${path.relative(cwd, path.join(dir, SETTINGS)) || SETTINGS}: ${url}`);
+  const tokens = { ...(env?.tokens ?? {}), app: url };
+
+  // the guard, enforced here and in the browsers, not left to the tester
+  let toPlay = chosen;
+  if (env) {
+    const why = blockedBy(env.guard, url);
+    if (why) throw usageError(`the guard of "${env.name}" does not let the browsers open ${url}: ${why}`);
+    if (env.guard.confirm && options.confirm !== env.name && !dryRun) throw usageError(`"${env.name}" is guarded: add --confirm ${env.name} to play on it`);
+    const { run, held } = guardScenarios(env.guard, env.name, chosen);
+    for (const h of held) console.error(`${NAME}: held back: ${h.id} (${h.why})`);
+    if (!run.length) throw usageError(`the guard of "${env.name}" holds back every chosen scenario`);
+    toPlay = run;
+  }
+  // remembered only once the guard let the run through
+  if (!dryRun && (env ? env.name !== settings.env : url !== remembered)) {
+    writeSettings(dir, env ? { env: env.name } : { url });
+    console.error(`${NAME}: remembered in ${path.relative(cwd, path.join(dir, SETTINGS)) || SETTINGS}: ${env ? `the environment ${env.name}` : url}`);
   }
 
-  const app = readFeaturesApp(dir);
+  const envNote = env ? [
+    `This run plays on the environment **${env.name}**. Its addresses:`,
+    ...Object.entries(tokens).map(([k, v]) => `- ${k}: ${v}`),
+    ...(env.guard.block.length ? [`The browsers cannot reach ${env.guard.block.join(', ')}: a request there fails on purpose; say so in the step's note, never look for a way round it.`] : []),
+    ...(env.guard.allow.length ? [`The browsers can reach only ${env.guard.allow.join(', ')}.`] : []),
+    ...(env.notes ? ['', env.notes] : []),
+  ].join('\n') : '';
+  const app = [envNote, withTokens(readFeaturesApp(dir), tokens, 'app.md', env?.name)].filter((x) => x.trim()).join('\n\n');
   // the build's code, when the run has it: the tester may read it (where the build keeps a deadline), never change it
   const checkout = folder.runDir && fs.existsSync(path.join(folder.runDir, 'checkout', '.git')) ? path.join(folder.runDir, 'checkout') : null;
   const people = peopleOf(app);
   const who = login();
   const harness = harnessOf();
-  const testers = chosen.map((s) => {
-    const browsers = peopleBrowsers(s.dir, people, process.env, { video: !!options.video });
-    return { s, out: s.dir, browsers, log: path.join(s.dir, 'agent.log'), brief: briefFor(s, { url, app, out: s.id, browsers, code: checkout ? path.relative(dir, checkout) : '' }) };
+  const network = env ? { blockedOrigins: env.guard.block, allowedOrigins: env.guard.allow } : null;
+  const testers = toPlay.map((s) => {
+    const browsers = peopleBrowsers(s.dir, people, process.env, { video: !!options.video, network });
+    return { s, out: s.dir, browsers, log: path.join(s.dir, 'agent.log'), brief: briefFor(s, { url, app, out: s.id, browsers, code: checkout ? path.relative(dir, checkout) : '', tokens, env: env?.name ?? '' }) };
   });
   const agentOf = (t, mcp) => ({ harness, model, mcp, allow: allowOf(t.browsers.tools, CAPABILITIES), dirs: checkout ? [checkout] : [] });
   const checks = [
@@ -184,7 +225,7 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
 
   if (dryRun) {
     console.log(`# ${NAME} artifacts features --dry-run: no tester is run, nothing is written.`);
-    console.log(`\nFeatures: ${dir}\nApp: ${url}\nPeople: ${people.length ? people.join(', ') : 'none named in app.md: one browser'}`);
+    console.log(`\nFeatures: ${dir}\n${env ? `Environment: ${env.name} (${envs.file})${env.guard.confirm && options.confirm !== env.name ? ' — guarded: a real run needs --confirm ' + env.name : ''}\n` : ''}App: ${url}\nPeople: ${people.length ? people.join(', ') : 'none named in app.md: one browser'}`);
     console.log(`Testers: ${testers.length}, ${Math.min(parallel, testers.length)} at a time, on ${model}`);
     console.log(`Login: ${who ? `${who.name} from ${who.from}, on a profile of its own` : `as \`${harness.name}\` is logged in on this machine (no token in .env or the environment)`}`);
     for (const t of testers) {
@@ -219,6 +260,7 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
         code = await runAgent({ ...agentOf(t, t.browsers.file()), cwd: dir, brief: t.brief, log: t.log, who, children });
       } catch (e) { code = `"${e.message}"`; } finally { t.browsers.done(); }
       tidy(t.out, t.browsers.people);
+      if (env) stamp(path.join(t.out, 'result.json'), { env: env.name, url });
       const o = outcome(t.out);
       const passed = o.steps.filter((x) => x.status === 'pass').length;
       const minutes = ((Date.now() - started) / 60000).toFixed(1);

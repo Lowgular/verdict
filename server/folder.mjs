@@ -13,18 +13,20 @@ function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return undefined; }
 }
 
-/** ./verdict.json's "ui" part: { url }, '' when not remembered. */
+/** ./verdict.json's "ui" part: { url, env }, '' when not remembered. */
 export function readSettings(dir) {
-  const url = readJson(path.join(dir, SETTINGS))?.ui?.url;
-  return { url: typeof url === 'string' ? url : '' };
+  const ui = readJson(path.join(dir, SETTINGS))?.ui;
+  const str = (v) => (typeof v === 'string' ? v : '');
+  return { url: str(ui?.url), env: str(ui?.env) };
 }
 
-/** Remembers the app's address; whatever else the file holds stays. */
-export function writeSettings(dir, { url }) {
+/** Remembers the app's address or the environment's name; whatever else the file holds stays. */
+export function writeSettings(dir, given) {
   const file = path.join(dir, SETTINGS);
   const doc = readJson(file);
   const next = { ...(isObject(doc) ? doc : {}) };
-  next.ui = { ...(isObject(next.ui) ? next.ui : {}), url };
+  const keep = Object.fromEntries(Object.entries(given).filter(([, v]) => typeof v === 'string'));
+  next.ui = { ...(isObject(next.ui) ? next.ui : {}), ...keep };
   fs.writeFileSync(file, JSON.stringify(next, null, 2) + '\n');
 }
 

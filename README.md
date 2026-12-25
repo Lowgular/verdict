@@ -79,7 +79,7 @@ it was.
 The agents log in with `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (the `.env` of the folder you run it in, or the
 environment) on a temporary profile; with neither, as `claude` is logged in on your machine.
 
-### `verdict artifacts features [--url <address>] [<feature | scenario>…] [--tag <tag>]`
+### `verdict artifacts features [--env <name> | --url <address>] [<feature | scenario>…] [--tag <tag>]`
 
 Plays the scenarios of the feature files against the running app and leaves the evidence. The features
 folder is the one you are in when it has `*.feature` files, else its `tests/features/` or `features/` — so
@@ -106,6 +106,44 @@ agent.log            what the tester said
 The tester judges what a step means, not its wording, when `app.md` says the build may word things its own
 way; it changes nothing in the app, and writes to its database only where `app.md` says (backdating).
 
+
+#### Environments and their guard
+
+A repo that plays on more than one place (local, local against staging's API, staging, prod) keeps them in
+`.verdict/environments.json`, found in the features folder or any folder above it. `app.md` and the feature
+files then never name a host: they use tokens, `{{app}}`, `{{api}}`, `{{mailhog}}`…, filled from the
+environment the run plays on. A token the environment does not have stops the run before it starts.
+
+```json
+{
+  "default": "staging",
+  "environments": {
+    "staging": {
+      "tokens": { "app": "https://staging-epaka.pl", "api": "https://api.staging-epaka.pl/v1" },
+      "notes": "Test data only; what a run creates stays.",
+      "guard": { "block": ["https://www.epaka.pl"], "skip": ["tester"] }
+    },
+    "prod": {
+      "tokens": { "app": "https://www.epaka.pl" },
+      "guard": { "only": ["readonly"], "confirm": true, "block": ["https://*.staging-epaka.pl"] }
+    }
+  }
+}
+```
+
+The guard is enforced by verdict, not asked of the tester:
+
+- `skip`: scenarios with one of these tags do not run there; `only`: only scenarios with one of these run.
+  Held-back scenarios are listed, and a run where every scenario is held back stops.
+- `confirm`: a real run needs `--confirm <name>`, the environment's name typed again.
+- `block` / `allow`: origins (`https://host`, `https://*.host`) the browsers may not request / the only
+  ones they may; given to Playwright's MCP server, which fails such requests. The app's own address must pass
+  it, so `--url https://www.epaka.pl` on staging stops at once. It keeps a run from wandering into the wrong
+  place; it is not a security boundary (the tester's shell is not behind it).
+
+`--env` picks the environment (remembered in `./verdict.json` once a run is let through), else the
+remembered one, else `default`. `--url` overrides `{{app}}` for one run. Each `result.json` gets the
+environment's name and address.
 ### `verdict view features [--port <n>]`
 
 The feature review, in the same editor layout as `view code`. Run it in the features folder, or anywhere above

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, wholeNumber } from '../server/args.mjs';
-import { NAME, ROOT, usageError } from '../server/config.mjs';
+import { NAME, ROOT, setting, usageError } from '../server/config.mjs';
 import { describeFolder, readSettings, SETTINGS, writeSettings } from '../server/folder.mjs';
 import { chooseScenarios, peopleOf, readFeaturesApp, readScenarios, resolveFeaturesDir, stepText } from '../server/features.mjs';
 import { allowOf, checkoutState, commandLine, defaultModel, harnessCheck, harnessOf, login, runAgent } from './agent.mjs';
@@ -103,6 +103,39 @@ export function markTrace(file, steps) {
   if (marked !== text) fs.writeFileSync(file, marked);
 }
 
+/** What a person does in a browser: the only actions a clean trace keeps (and the step groups around them). */
+const PERSON_ACTIONS = new Set([
+  'goto', 'reload', 'goBack', 'goForward', 'close',
+  'click', 'dblclick', 'tap', 'hover', 'dragAndDrop',
+  'fill', 'type', 'press', 'check', 'uncheck', 'setChecked', 'selectOption', 'setInputFiles',
+  'keyboardPress', 'keyboardType', 'keyboardInsertText', 'mouseClick', 'mouseWheel',
+]);
+
+/**
+ * A trace with only what a person does, inside the step groups: the tester's looking (screenshots, snapshots,
+ * reads, waits), the MCP server's bookkeeping (title, console, errors) and the guard's aborted requests go.
+ * Every kept action keeps its snapshots. VERDICT_TRACE=full keeps everything. Returns [kept, dropped].
+ */
+export function cleanTrace(file) {
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  const drop = new Set();
+  let kept = 0;
+  for (const l of lines) {
+    if (!l.includes('"type":"before"')) continue;
+    let e; try { e = JSON.parse(l); } catch { continue; }
+    if (e.type !== 'before') continue;
+    if (e.class === 'Tracing' || PERSON_ACTIONS.has(e.method)) kept++; else drop.add(e.callId);
+  }
+  if (!drop.size) return [kept, 0];
+  const out = lines.filter((l) => {
+    const m = /"callId":"([^"]+)"/.exec(l);
+    if (!m || !drop.has(m[1])) return true;
+    return /"type":"frame-snapshot"/.test(l);   // a snapshot is harmless on its own
+  });
+  fs.writeFileSync(file, out.join('\n'));
+  return [kept, drop.size];
+}
+
 /** After a tester: each person's trace at trace/<person>.zip (the form Playwright's trace viewer opens), their
  *  video, when one was recorded, at video/<person>.webm, the browsers' own files gone. */
 function tidy(out, people, scrub = []) {
@@ -123,6 +156,7 @@ function tidy(out, people, scrub = []) {
     try { steps = JSON.parse(fs.readFileSync(path.join(out, 'result.json'), 'utf8')).steps ?? []; } catch { /* no verdicts to write */ }
     traces.forEach(({ dir, name }, i) => {
       if (steps.length) markTrace(path.join(dir, `${name}.trace`), steps);
+      if (setting('VERDICT_TRACE') !== 'full') cleanTrace(path.join(dir, `${name}.trace`));
       fs.mkdirSync(path.join(out, 'trace'), { recursive: true });
       const zip = path.join(out, 'trace', `${person}${i ? `-${i + 1}` : ''}.zip`);
       // the trace, its network log, and the folders it points into (resources/, screencast/ — its film strip)

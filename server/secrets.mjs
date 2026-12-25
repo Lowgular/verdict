@@ -32,9 +32,17 @@ export function readSecrets(files) {
   return Object.assign({}, ...files.map((f) => parseDotenv(fs.readFileSync(f, 'utf8'))));
 }
 
+/** $NAME$ also written with escaped signs (\\$NAME\\$, as in code): the value goes in their place all the same. */
+const SECRET_LOOSE = /\\?\$([A-Z][A-Z0-9_]*)\\?\$/g;
+
 /** $NAME$ replaced by its value; a name with no value is left as it is. */
 export function reveal(text, secrets) {
-  return text.replace(SECRET, (all, k) => (k in secrets ? secrets[k] : all));
+  return text.replace(SECRET_LOOSE, (all, k) => (k in secrets ? secrets[k] : all));
+}
+
+/** The secrets with these names first: a value two names share comes back as the one used last. */
+export function preferring(secrets, names) {
+  return Object.fromEntries([...names.filter((k) => k in secrets).map((k) => [k, secrets[k]]), ...Object.entries(secrets).filter(([k]) => !names.includes(k))]);
 }
 
 /**

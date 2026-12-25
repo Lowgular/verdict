@@ -22,8 +22,8 @@ export const TRACE_VIEWER = path.join(path.dirname(createRequire(path.join(MCP_D
 const mcp = (...args) => ({ command: process.execPath, args: [MCP_CLI, ...args] });
 /** verdict's secrets proxy (mcp-secrets.mjs) in front of Playwright's MCP server: the config names only the files. */
 export const SECRETS_PROXY = path.join(path.dirname(new URL(import.meta.url).pathname), 'mcp-secrets.mjs');
-const guarded = (secrets, server) => (secrets?.files.length
-  ? { command: process.execPath, args: [SECRETS_PROXY, '--secrets', secrets.files.join(','), ...(secrets.pairs.length ? ['--pairs', secrets.pairs.map((p) => p.join(':')).join(',')] : []), '--', server.command, ...server.args] }
+const guarded = (secrets, server, log = '') => (secrets?.files.length
+  ? { command: process.execPath, args: [SECRETS_PROXY, '--secrets', secrets.files.join(','), ...(secrets.pairs.length ? ['--pairs', secrets.pairs.map((p) => p.join(':')).join(',')] : []), ...(log ? ['--log', log] : []), '--', server.command, ...server.args] }
   : server);
 
 /** The default: Playwright's MCP server (verdict's own), headless, with a profile of its own, saving into the screenshot's folder. */
@@ -108,7 +108,8 @@ export function peopleBrowsers(out, people, env = process.env, { video = false, 
       for (const { person, server } of list) {
         const pw = path.join(tmp, `${server}.json`);
         fs.writeFileSync(pw, JSON.stringify(playwright(person), null, 2));
-        servers[server] = guarded(secrets, mcp('--config', pw));
+        fs.mkdirSync(path.join(out, '.tmp', person), { recursive: true });
+        servers[server] = guarded(secrets, mcp('--config', pw), path.join(out, `secrets-${person}.log`));
       }
       fs.writeFileSync(path.join(tmp, 'mcp.json'), JSON.stringify({ mcpServers: servers }, null, 2));
       return path.join(tmp, 'mcp.json');

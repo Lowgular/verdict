@@ -255,7 +255,7 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
   const secrets = names.length ? { files, pairs } : null;
   const scrub = names.length ? redactions(secretValues, pairs) : [];
   const secretNote = names.length ? [
-    `Secrets you can use, by name only: ${names.map((k) => '`$' + k + '$`').join(', ')}. Type the name itself, with its $ signs, where the value goes (a field, an address): the browser gets the value, you never do. A value the page shows back reaches you as its name. Never try to learn a value, and never read .verdict/.env files.`,
+    `Secrets you can use, by name only: ${names.map((k) => '`$' + k + '$`').join(', ')}. Type the name itself, with its $ signs, where the value goes (a field, an address): the browser gets the value, you never do. A value the page shows back reaches you as its name (two names with the same value come back as the one you used last, so a page may show another name than you typed: that is not a mistake, do not retype it). Write the name exactly so, never escaped, split or joined from parts. Never try to learn a value, and never read .verdict/.env files.`,
     ...(hcGiven ? [`The browser logs in by itself where a site asks for basic auth${hc.origin ? ` (${withTokens(hc.origin, tokens, ENV_FILE, env.name)})` : ''}: just open the address.`] : []),
   ].join('\n') : '';
   const app = [envNote, secretNote, withTokens(readFeaturesApp(dir), tokens, 'app.md', env?.name)].filter((x) => x.trim()).join('\n\n');

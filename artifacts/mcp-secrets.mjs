@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { readSecrets, redact, redactions, reveal } from '../server/secrets.mjs';
+import { readSecrets, redact, redactions, reveal, preferring } from '../server/secrets.mjs';
 
 const argv = process.argv.slice(2);
 const cut = argv.indexOf('--');
@@ -24,7 +24,10 @@ let [command, ...args] = argv.slice(cut + 1);
 const opt = (name) => { const i = own.indexOf(name); return i === -1 ? '' : own[i + 1] ?? ''; };
 const secrets = readSecrets(opt('--secrets').split(',').filter(Boolean));
 const pairs = opt('--pairs').split(',').filter(Boolean).map((p) => p.split(':'));
-const list = redactions(secrets, pairs);
+let list = redactions(secrets, pairs);
+// --log <file>: each tool call that used a secret, by name only (and any $NAME$ left unknown), for after the run
+const logFile = opt('--log');
+const note = (line) => { if (logFile) try { fs.appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`); } catch { /* no log */ } };
 
 // a config with $NAME$ in it: a private, filled copy
 let tmp = null;
@@ -60,7 +63,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   try {
     const msg = JSON.parse(line);
     if (msg && msg.method === 'tools/call' && msg.params?.arguments) {
+      const used = new Set(), unknown = new Set();
+      mapStrings(msg.params.arguments, (s) => { for (const m of s.matchAll(/\\?\$([A-Z][A-Z0-9_]*)\\?\$/g)) (m[1] in secrets ? used : unknown).add(m[1]); return s; });
+      if (used.size || unknown.size) note(`${msg.params.name}: filled ${[...used].map((k) => '$' + k + '$').join(' ') || 'nothing'}${unknown.size ? `; not known: ${[...unknown].map((k) => '$' + k + '$').join(' ')}` : ''}`);
       msg.params.arguments = mapStrings(msg.params.arguments, (s) => reveal(s, secrets));
+      // two names with one value: what comes back names the one just used, not the other
+      if (used.size) list = redactions(preferring(secrets, [...used]), pairs);
       out = JSON.stringify(msg);
     }
   } catch { /* not JSON: passed as it is */ }

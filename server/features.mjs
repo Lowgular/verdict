@@ -138,6 +138,15 @@ export function readScenarios(dir) {
 /** app.md of the features folder: how to play scenarios against the app. '' when there is none. */
 export const readFeaturesApp = (dir) => { try { return fs.readFileSync(path.join(dir, 'app.md'), 'utf8'); } catch { return ''; } };
 
+/** The nearest .verdict/app.md at or above `dir`: what holds for every scenario of the repository, on every environment. '' when there is none. */
+export function readRepoApp(dir) {
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    const f = path.join(at, '.verdict', 'app.md');
+    if (fs.existsSync(f)) return fs.readFileSync(f, 'utf8');
+    if (path.dirname(at) === at) return '';
+  }
+}
+
 /**
  * The people of app.md: the logins in the first column of its table, written as `login` — each gets a browser
  * of their own. [] when app.md names none.

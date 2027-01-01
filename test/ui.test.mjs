@@ -97,7 +97,7 @@ test('artifacts ui --dry-run: the filled brief, the command, the browser, the pr
     'card/actual/window/<state>.png', '`card/data/items.md`', '1. Do this. → take the picture.', `cd ${dir}\n`, '> menu/actual/agent.log',
     'as `claude` is logged in on this machine', 'ok       the app answers', 'ok       claude on PATH']) assert.ok(dry.stdout.includes(s), s);
   assert.ok(!dry.stdout.includes('baseline'), 'the agent is not pointed at the reference pictures');
-  assert.match(dry.stdout, /claude -p "<the brief above>" --model some-model --mcp-config '<the browser config below, in a file>' --strict-mcp-config --allowedTools 'mcp__browser Read Write Bash' < \/dev\/null/);
+  assert.match(dry.stdout, /claude -p "<the brief above>" --model some-model --mcp-config '<the browser config below, in a file>' --strict-mcp-config --allowedTools 'mcp__browser Read Write Bash' --output-format stream-json --verbose < \/dev\/null/);
   assert.ok(dry.stdout.includes(`"--viewport-size",\n        "1920,1080",\n        "--output-dir",\n        "${path.join(dir, 'card', 'actual')}"`), 'the default browser, saving into that screenshot\'s folder');
   // the brief and the convention name no browser tool: the browser is the setting alone
   const brief = fs.readFileSync(path.join(root, 'briefs', 'ui.md'), 'utf8');
@@ -155,7 +155,7 @@ test('artifacts ui for real (a stand-in for the agent): pictures counted, a fold
   assert.equal(fs.readFileSync(path.join(dir, 'menu', 'actual', 'agent.log'), 'utf8'), 'photographed menu\n', 'what the agent said');
   const started = fs.readFileSync(path.join(tmp, 'started'), 'utf8').trim().split('\n');
   assert.equal(started.length, 2, 'one agent per screenshot folder');
-  assert.match(started[0], /^--model m1 --mcp-config \S+mcp\.json --strict-mcp-config --allowedTools mcp__browser Read Write Bash$/);
+  assert.match(started[0], /^--model m1 --mcp-config \S+mcp\.json --strict-mcp-config --allowedTools mcp__browser Read Write Bash --output-format stream-json --verbose$/);
   assert.ok(!fs.existsSync(started[0].split(' ')[3]), 'the temporary browser config is removed');
   assert.equal(command(dir, ['artifacts', 'ui', 'menu']).status, 0, 'every state of the folder asked for is there');
 

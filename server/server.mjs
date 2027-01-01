@@ -5,6 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { DEFAULT_PORT, NAME, readConfig, ROOT, usageError } from './config.mjs';
 import { describeFolder, readSettings } from './folder.mjs';
 import { createNotesStore, NotesError } from './notes/index.mjs';
@@ -14,6 +15,7 @@ import { pointAt } from './code/nodes.mjs';
 import { relatedFiles } from './code/related.mjs';
 import { featureFiles, readScenarios, resolveFeaturesDir } from './features.mjs';
 import { TRACE_VIEWER } from '../artifacts/browser.mjs';
+import { callsModel } from './calls.mjs';
 import { traceEntry, traceModel } from './trace.mjs';
 import { orphansOf, playOf, statusOf } from './status.mjs';
 import { makeBaseline, readScreens, restoreBaseline } from './pictures.mjs';
@@ -273,11 +275,31 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
   }
   const filesIn = (dir, ext) => { try { return fs.readdirSync(dir).filter((f) => f.endsWith(ext)).sort(); } catch { return []; } };
 
+  /** The scenarios the Run button is playing now: id -> when it started. */
+  const playingNow = new Map();
+
   /**
    * The features (view features):
    *   GET  /api/features        the folder, its feature files, every scenario with its steps and what its tester left
+   *   POST /api/features/play   { id, headed? }: a tester plays the scenario, as `verdict artifacts features <scenario>` in its folder;
+   *                             with headed, `--headed`: its browser in a window on this screen
    */
   async function featuresApi(req, res, parts, only) {
+    if (parts.length === 1 && parts[0] === 'play') {
+      only('POST');
+      const { id, headed } = await json(req);
+      const s = scenariosNow().find((x) => x.id === id);
+      if (!s) throw new HttpError(404, 'No such scenario');
+      if (playingNow.has(id)) throw new HttpError(409, 'It is playing already');
+      const play = playOf(s, featuresDir);
+      // The tester's progress goes to the terminal the viewer runs in.
+      const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), 'artifacts', 'features', play.id, ...(headed ? ['--headed'] : [])], { cwd: path.join(featuresDir, play.dir), stdio: 'inherit' });
+      playingNow.set(id, new Date().toISOString());
+      const done = () => playingNow.delete(id);
+      child.on('exit', done);
+      child.on('error', done);
+      return send(res, 202, { playing: playingNow.get(id) });
+    }
     if (parts.length === 0) {
       only('GET');
       scenariosAt = 0;
@@ -288,7 +310,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
         return {
           id: s.id, feature: s.feature, file: s.file, name: s.name, tags: s.tags, rule: s.rule,
           steps: [...s.background.map((st) => step(st, true)), ...s.steps.map((st) => step(st, false))],
-          playing: null, status: statusOf(s, r, featuresDir), play: playOf(s, featuresDir),
+          playing: playingNow.get(s.id) ?? null, status: statusOf(s, r, featuresDir), play: playOf(s, featuresDir),
           result: r && {
             verdict: r.verdict ?? null, summary: r.summary ?? '', started: r.started ?? null, finished: r.finished ?? null,
             steps: Array.isArray(r.steps) ? r.steps : [], traceFiles: filesIn(path.join(s.dir, 'trace'), '.zip'),
@@ -302,6 +324,13 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
         url: readSettings(featuresDir).url, files: featureFiles(featuresDir), scenarios,
         orphans: orphansOf(featuresDir, scenariosNow(), featureFiles(featuresDir)),
       });
+    }
+    // /api/features/calls?scenario=: what its tester asked the browsers to do, step by step, with the times
+    if (parts[0] === 'calls' && parts.length === 1) {
+      only('GET');
+      const s = scenariosNow().find((x) => x.id === new URL(req.url, 'http://127.0.0.1').searchParams.get('scenario'));
+      if (!s) throw new HttpError(404, 'No such scenario');
+      return send(res, 200, callsModel(path.join(s.dir, 'agent.log')));
     }
     // /api/features/trace?scenario=&person=: a person's trace as the player shows it (steps, actions, film,
     // requests, console); /api/features/trace/file?…&entry=: one file of it (a film frame)

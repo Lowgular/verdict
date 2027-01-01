@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { stepText } from './features.mjs';
+import { readRepoApp, stepText } from './features.mjs';
 
 const sha = (text) => crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
 const git = (cwd, ...args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
@@ -86,7 +86,7 @@ function coveredFiles(cov) {
 /** The hash of what a scenario says: its feature's description, Background, steps and tags, and its app.md. */
 export function textOf(s, featuresDir) {
   const app = appOf(path.join(featuresDir, s.file), featuresDir);
-  return sha([s.featureText ?? '', ...(s.background ?? []).map(stepText), '--', s.name, ...(s.steps ?? []).map(stepText), (s.tags ?? []).join(' '), '--', app.text].join('\n'));
+  return sha([s.featureText ?? '', ...(s.background ?? []).map(stepText), '--', s.name, ...(s.steps ?? []).map(stepText), (s.tags ?? []).join(' '), '--', app.text, readRepoApp(featuresDir)].join('\n'));
 }
 
 /** The fingerprint a run leaves in result.json: taken when it starts, so it is the code that was played. */

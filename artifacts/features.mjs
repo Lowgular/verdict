@@ -9,12 +9,12 @@ import path from 'node:path';
 import { parseArgs, wholeNumber } from '../server/args.mjs';
 import { NAME, ROOT, setting, usageError } from '../server/config.mjs';
 import { describeFolder, readSettings, SETTINGS, writeSettings } from '../server/folder.mjs';
-import { chooseScenarios, peopleOf, readFeaturesApp, readScenarios, resolveFeaturesDir, stepText } from '../server/features.mjs';
+import { chooseScenarios, peopleOf, readFeaturesApp, readRepoApp, readScenarios, resolveFeaturesDir, stepText } from '../server/features.mjs';
 import { fingerprintOf, statusOf } from '../server/status.mjs';
 import { allowOf, checkoutState, commandLine, defaultModel, harnessCheck, harnessOf, login, runAgent } from './agent.mjs';
 import { MCP_CLI, peopleBrowsers } from './browser.mjs';
 import { blockedBy, chooseEnvironment, ENV_FILE, findEnvironments, guardScenarios, withTokens } from '../server/environments.mjs';
-import { readSecrets, redactFile, redactions, redactTree, secretFiles, SECRET } from '../server/secrets.mjs';
+import { parseDotenv, readSecrets, redactFile, redactions, redactTree, secretFiles, SECRET } from '../server/secrets.mjs';
 import { fill } from './ui.mjs';
 
 export const DEFAULT_PARALLEL = 3;
@@ -40,6 +40,7 @@ export const ARTIFACTS_FEATURES_HELP = `  Plays the scenarios of the feature fil
   --parallel <n>      how many testers run at a time (default ${DEFAULT_PARALLEL})
   --model <model>     the model the testers run on (default: VERDICT_MODEL, else ${defaultModel({ DOTENV: 'off' })})
   --video             record a video of each person's browser too (the trace is always recorded)
+  --headed            show each person's browser in a window while the tester plays (headless by default)
   --dry-run           print each tester's filled brief and exact command, check what is needed, run nothing
   One headless Claude Code agent per scenario, with a browser per person of app.md, each recording a trace.
   It writes <feature>/<scenario>/result.json (a verdict, and per step: pass, fail or not-played, a note,
@@ -190,7 +191,7 @@ function stamp(file, facts) {
 
 /** @returns {Promise<number>} the exit code */
 export async function artifactsFeatures(args, cwd = process.cwd()) {
-  const spec = { '--url': true, '--env': true, '--confirm': true, '--parallel': true, '--model': true, '--dry-run': false, '--tag': true, '--video': false, '--pending': false, '--unplayed': false, '--stale': false };
+  const spec = { '--url': true, '--env': true, '--confirm': true, '--parallel': true, '--model': true, '--dry-run': false, '--tag': true, '--video': false, '--headed': false, '--pending': false, '--unplayed': false, '--stale': false };
   // --tag may be given more than once
   const tags = [];
   const rest = [];
@@ -254,6 +255,9 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
   ].join('\n') : '';
   // the secrets: their names go to the tester, their values only to the proxy in front of the browsers
   const files = env ? secretFiles(envs.file, env.name) : [];
+  // .verdict/.env.harness: the harness's own settings (LangSmith's, …), all handed to it, none offered to the tester
+  const harnessFile = envs?.file ? path.join(path.dirname(envs.file), '.env.harness') : '';
+  const harnessVars = harnessFile && fs.existsSync(harnessFile) ? parseDotenv(fs.readFileSync(harnessFile, 'utf8')) : {};
   const secretValues = readSecrets(files);
   const names = Object.keys(secretValues);
   const hc = env?.httpCredentials;
@@ -268,7 +272,7 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
     `Secrets you can use, by name only: ${names.map((k) => '`$' + k + '$`').join(', ')}. Type the name itself, with its $ signs, where the value goes (a field, an address): the browser gets the value, you never do. A value the page shows back reaches you as its name (two names with the same value come back as the one you used last, so a page may show another name than you typed: that is not a mistake, do not retype it). Write the name exactly so, never escaped, split or joined from parts. Never try to learn a value, and never read .verdict/.env files.`,
     ...(hcGiven ? [`The browser logs in by itself where a site asks for basic auth${hc.origin ? ` (${withTokens(hc.origin, tokens, ENV_FILE, env.name)})` : ''}: just open the address.`] : []),
   ].join('\n') : '';
-  const app = [envNote, secretNote, withTokens(readFeaturesApp(dir), tokens, 'app.md', env?.name)].filter((x) => x.trim()).join('\n\n');
+  const app = [envNote, secretNote, withTokens(readRepoApp(dir), tokens, '.verdict/app.md', env?.name), withTokens(readFeaturesApp(dir), tokens, 'app.md', env?.name)].filter((x) => x.trim()).join('\n\n');
   // the build's code, when the run has it: the tester may read it (where the build keeps a deadline), never change it
   const checkout = folder.runDir && fs.existsSync(path.join(folder.runDir, 'checkout', '.git')) ? path.join(folder.runDir, 'checkout') : null;
   const people = peopleOf(app);
@@ -281,13 +285,14 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
   if (!toPlay.length) throw usageError('every chosen scenario needs a secret that is not there (see "held back" above)');
   const network = env ? { blockedOrigins: env.guard.block, allowedOrigins: env.guard.allow } : null;
   const testers = toPlay.map((s) => {
-    const browsers = peopleBrowsers(s.dir, people, process.env, { video: !!options.video, network, secrets, images: env?.images ?? '', httpCredentials: hcGiven ? { ...hcGiven, ...(hcGiven.origin ? { origin: withTokens(hc.origin, tokens, ENV_FILE, env.name) } : {}) } : null });
+    const browsers = peopleBrowsers(s.dir, people, process.env, { video: !!options.video, headed: !!options.headed, network, secrets, images: env?.images ?? '', httpCredentials: hcGiven ? { ...hcGiven, ...(hcGiven.origin ? { origin: withTokens(hc.origin, tokens, ENV_FILE, env.name) } : {}) } : null });
     return { s, out: s.dir, browsers, log: path.join(s.dir, 'agent.log'), fingerprint: fingerprintOf(s, dir), brief: briefFor(s, { url, app, out: s.id, browsers, code: checkout ? path.relative(dir, checkout) : '', tokens, env: env?.name ?? '' }) };
   });
-  const agentOf = (t, mcp) => ({ harness, model, mcp, allow: allowOf(t.browsers.tools, CAPABILITIES), dirs: checkout ? [checkout] : [] });
+  // with LangSmith tracing on (VERDICT_LANGSMITH_AGENT), each tester's trace says what it played and where
+  const agentOf = (t, mcp) => ({ harness, model, mcp, allow: allowOf(t.browsers.tools, CAPABILITIES), dirs: checkout ? [checkout] : [], settings: harnessVars, trace: { verdict_scenario: t.s.id, verdict_environment: env?.name ?? '', verdict_app: url } });
   const checks = [
     ['the app answers', await answers(url), url],
-    harnessCheck(harness),
+    harnessCheck(harness, { ...harnessVars, ...process.env }),
     ['the browser (Playwright MCP) installed', fs.existsSync(MCP_CLI), `${MCP_CLI} — run npm install in ${ROOT}`],
   ];
   const ok = checks.every(([, good]) => good);
@@ -334,7 +339,8 @@ export async function artifactsFeatures(args, cwd = process.cwd()) {
       const passed = o.steps.filter((x) => x.status === 'pass').length;
       const minutes = ((Date.now() - started) / 60000).toFixed(1);
       // a tester that ended without a result: the last thing it said is usually why (a limit, a login)
-      const why = o.verdict === 'none' ? (() => { try { return fs.readFileSync(t.log, 'utf8').trim().split('\n').pop().slice(0, 200); } catch { return ''; } })() : '';
+      // the log's last line: plain text, or a harness's last JSON event (Claude Code's result) with its text
+      const why = o.verdict === 'none' ? (() => { try { const last = fs.readFileSync(t.log, 'utf8').trim().split('\n').pop(); let text = last; try { const e = JSON.parse(last); text = typeof e.result === 'string' ? e.result : last; } catch {} return text.slice(0, 200); } catch { return ''; } })() : '';
       console.log(`${t.s.id}: ${o.verdict === 'none' ? 'no result.json' : o.verdict} — ${passed} of ${stepCount(t.s)} steps passed, ${o.frames} frames, ${o.traces} ${o.traces === 1 ? 'trace' : 'traces'} (${minutes} min${code ? `; ${harness.name} ended with ${code}, see ${path.relative(dir, t.log)}` : ''})${why ? `\n  ${why}` : ''}`);
       results.push({ s: t.s, verdict: o.verdict });
     }

@@ -92,7 +92,8 @@ export function describe(method, params = {}) {
 }
 
 /**
- * The trace as the player shows it. Times are milliseconds from the start of the recording.
+ * The trace as the player shows it. Times are milliseconds from the start of the recording, which was at `wall`
+ * (milliseconds since 1970).
  * steps: the tester's groups, each with its actions; loose: actions outside any group; frames: the film;
  * network and console: what the page asked for and said.
  */
@@ -120,7 +121,11 @@ export function traceModel(file) {
   for (const c of calls.values()) {
     if (c.cls === 'Tracing' && c.method === 'tracingGroup') {
       const m = GROUP.exec(c.title ?? '');
-      const s = { n: m ? Number(m[2]) : null, mark: m?.[1] ?? null, title: m ? m[3] : (c.title ?? ''), start: c.start, end: c.end, actions: [] };
+      const n = m ? Number(m[2]) : null;
+      // a step played again, or its group opened twice, is still one step
+      const again = n === null ? null : steps.find((s) => s.n === n);
+      if (again) { again.end = again.end === null || c.end === null ? null : Math.max(again.end, c.end); byGroup.set(c.id, again); continue; }
+      const s = { n, mark: m?.[1] ?? null, title: m ? m[3] : (c.title ?? ''), start: c.start, end: c.end, actions: [] };
       steps.push(s); byGroup.set(c.id, s);
     }
   }
@@ -144,6 +149,7 @@ export function traceModel(file) {
   frames.sort((a, b) => a.t - b.t);
   const last = Math.max(0, ...steps.map((s) => s.end ?? 0), ...frames.map((f) => f.t));
   z.model = {
+    wall: opts.wallTime ?? null,
     viewport: opts.options?.viewport ?? { width: frames[0]?.w ?? 1280, height: frames[0]?.h ?? 720 },
     duration: last, steps: steps.sort((a, b) => a.start - b.start), loose, frames: frames.filter((f) => f.src), network, console: consoleLines,
   };

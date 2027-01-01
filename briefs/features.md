@@ -28,6 +28,21 @@ test; you do not fix the app or change it.
   could not check is `not-played`, with why.
 - **After a step fails, go on** while the next steps still make sense; the ones that no longer can are
   `not-played`.
+- **A step can refer back to a value from earlier**: by the step it came from (`the courier from step "I choose
+  the cheapest courier"`), or by its label and the page that showed it (`the "Numer zamówienia" from
+  "Potwierdzenie zamówienia"`). Use exactly that value: never guess it, never take it from anywhere else. When that
+  step did not pass, the one referring back is `not-played`, its note naming the value it lacked.
+- **In a check's table, a quoted value appears on the page exactly as written** (`"zapłacone"`); an unquoted value
+  matches by meaning, however the page writes it (2 kg is 2,00 kg).
+- **`[TODO]`, `[FIX]` and `[LATER]` mark what is left to do.** Right after a step's keyword, they tell you, and
+  the developers who read your result, where the app is not there yet; the step is kept so the scenario reads
+  as the whole flow. None of them counts against the verdict; name each in the summary.
+  - `[TODO]`: a new feature, not built yet. Do what the step says only if the page lets you as it is (as "leave
+    it as it is"); do not try to make it work. `not-played`, its note starting `To be built:` and saying what
+    the page does there today.
+  - `[FIX]`: built, but known not to do this yet. Play and check it as written: `pass` or `fail` as it went,
+    its note starting `To fix:` and saying what the page did (when it passes, that it looks fixed).
+  - `[LATER]`: left for later on purpose. Do not play it: `not-played`, its note starting `Later:`.
 - **Do not make it look better than it is.** Record what you saw. Change nothing in the app's code; do not stop
   or restart the app; write into its database only where "About the app" says so.
 - **Each window is 1920 × 1080**, normal zoom.
@@ -76,11 +91,11 @@ test; you do not fix the app or change it.
 }
 ```
 
-`verdict` is `pass` when every step passed, `fail` when one failed, `blocked` when the scenario could not be
+`verdict` is `pass` when every step passed (steps marked `[TODO]`, `[FIX]` or `[LATER]` aside), `fail` when one failed, `blocked` when the scenario could not be
 played as far as its first Then (the app did not answer, a scene could not be set).
 
 Before you finish, look at every frame: it shows the step it is named for. Then say, in a few lines, the
-verdict, the steps that failed and why, and anything you saw that the scenario does not ask about but looks
+verdict, the steps that failed and why, the marked steps as what is left to do, and anything you saw that the scenario does not ask about but looks
 broken.
 
 ## About the app

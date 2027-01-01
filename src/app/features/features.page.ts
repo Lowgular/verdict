@@ -9,7 +9,8 @@ import { Config } from '../data/model';
 import { NoteFormComponent } from '../ui/note-form.component';
 import { ActivityBarComponent } from '../shell/activity-bar.component';
 import { Views } from '../data/views';
-import { FeatureNote, FeaturesInfo, PlayedStep, Scenario, TraceAction, TraceFrame, TraceModel, TraceStep } from './features-model';
+import { CallsModel, FeatureNote, FeaturesInfo, PlayedStep, Scenario, TraceAction, TraceFrame, TraceModel, TraceStep } from './features-model';
+import { callRows, duration, StepLogComponent } from './step-log.component';
 
 type State = 'pass' | 'fail' | 'blocked' | 'playing' | 'none' | 'not-played';
 interface TreeRow {
@@ -44,7 +45,7 @@ const PLAY_MS = 2500;
 @Component({
   selector: 'rv-features',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgTemplateOutlet, NoteFormComponent, ActivityBarComponent],
+  imports: [NgTemplateOutlet, NoteFormComponent, ActivityBarComponent, StepLogComponent],
   template: `
     <div class="vsc" [class.light]="theme() === 'light'">
       <header class="vsc-title">
@@ -150,6 +151,22 @@ const PLAY_MS = 2500;
                                 [title]="'The browser of ' + p + (p === personOf() ? ' (this step happened here)' : '')" (click)="showPerson(p)">{{ p }}</button>
                       }
                     }
+                    @if (runError(); as re) { <span class="fv-run-error" [title]="re">Run could not start: {{ re }}</span> }
+                    <span class="fv-run-split">
+                      <button type="button" class="fv-run" data-a="run" [disabled]="!!s.playing" [title]="s.playing ? 'Playing since ' + s.playing : 'A tester plays this scenario in a browser and leaves the evidence here'" (click)="run(s)">
+                        <span class="ci" [class.ci-play]="!s.playing" [class.ci-loading]="!!s.playing" [class.fv-spin]="!!s.playing"></span> {{ s.playing ? 'Playing…' : 'Run' }}
+                      </button>
+                      <button type="button" class="fv-run fv-run-more" data-a="run-more" [disabled]="!!s.playing" title="More ways to run" aria-haspopup="menu" [attr.aria-expanded]="runMenu()" (click)="runMenu.set(!runMenu())">
+                        <span class="ci ci-chevron-down"></span>
+                      </button>
+                      @if (runMenu()) {
+                        <div class="fv-run-menu" role="menu">
+                          <button type="button" role="menuitem" data-a="run-headed" title="The tester plays it with its browser in a window on this screen" (click)="run(s, true)">
+                            <span class="ci ci-browser"></span> Run headed
+                          </button>
+                        </div>
+                      }
+                    </span>
                     <button type="button" class="ib" [class.on]="timelineOpen()" data-a="timeline" [disabled]="!trace()" title="The film of the run, as a strip on top (T)" (click)="toggleTimeline()"><span class="ci ci-history"></span></button>
                     <button type="button" class="ib" title="Copy a link to this spot" data-a="copy-link" (click)="copyLink()"><span class="ci" [class.ci-link]="!copied()" [class.ci-check]="copied()"></span></button>
                     @if (traceZip(); as z) {
@@ -161,11 +178,58 @@ const PLAY_MS = 2500;
                   </div>
                 </div>
 
-                @if (!s.result) {
-                  <div class="fv-empty">
-                    <p>Not played yet. The report shows what <code>{{ info()!.name }} artifacts features</code> leaves; to play this one:</p>
-                    <p><code>{{ playCommand(s) }}</code> <button type="button" class="ib" title="Copy the command" (click)="copy(playCommand(s))"><span class="ci" [class.ci-link]="copiedCmd() !== playCommand(s)" [class.ci-check]="copiedCmd() === playCommand(s)"></span></button></p>
-                    <p class="soft">Every scenario not played or out of date, of that folder: <code>{{ s.play.dir ? 'cd ' + s.play.dir + ' && ' : '' }}{{ info()!.name }} artifacts features --pending</code></p>
+                @if (!s.result || (s.status.state === 'stale' && !lastRun())) {
+                  <!-- not played yet, out of sync, or playing now: its steps as the feature file says them, with no run's marks -->
+                  <div class="pv-body">
+                    <nav class="pv-steps" data-k="steps">
+                      @if (backgroundCount(); as k) {
+                        <div class="pv-step" data-a="background" (click)="backgroundOpen.set(!backgroundOpen())">
+                          <div class="pv-step-head">
+                            <span class="pv-twist"><span class="ci" [class.ci-chevron-down]="backgroundOpen()" [class.ci-chevron-right]="!backgroundOpen()"></span></span>
+                            <span class="pv-text"><b>Background</b> <span class="soft">· {{ k }} {{ k === 1 ? 'step' : 'steps' }}, before every scenario of the file</span></span>
+                          </div>
+                        </div>
+                      }
+                      @for (st of steps(); track st.n) {
+                        <div class="pv-step" [attr.data-step]="st.n" [style.display]="st.background && !backgroundOpen() ? 'none' : null" [style.padding-left.px]="st.background ? 18 : null">
+                          <div class="pv-step-head">
+                            <span class="pv-twist"></span>
+                            <span class="mono pv-n">{{ pad(st.n) }}</span>
+                            <span class="pv-text">
+                              @let sp = split(st.text);
+                              @if (sp.mark; as mk) { <span [class]="'ci fv-mark ' + mk.icon" [title]="mk.title"></span> }
+                              {{ sp.head }}
+                              @if (sp.rows) {
+                                <table class="pv-table-data">@for (r of sp.rows; track $index) { <tr>@for (c of r; track $index) { <td>{{ c }}</td> }</tr> }</table>
+                              }
+                              @if (sp.rest) { <span class="pv-rest">{{ sp.rest }}</span> }
+                            </span>
+                          </div>
+                        </div>
+                      }
+                    </nav>
+                    <div class="pv-stage">
+                      <div class="fv-empty">
+                        @if (s.playing) {
+                          <p><span class="ci ci-loading fv-spin"></span> Playing: a tester is going through the steps. The result shows here when it is done.</p>
+                        } @else {
+                          @if (s.result) {
+                            <p><span class="ci ci-sync"></span> <b>Out of sync</b>: its last run no longer says how the app behaves.</p>
+                            @for (why of s.status.reasons; track why) { <p class="soft">· {{ why }}</p> }
+                            @if (s.status.changed.length) {
+                              <details class="pv-stale-files"><summary>{{ s.status.changed.length }} changed {{ s.status.changed.length === 1 ? 'file' : 'files' }}</summary>
+                                @for (f of s.status.changed; track f) { <div class="mono">{{ f }}</div> }
+                              </details>
+                            }
+                            <p><button type="button" class="fv-run" data-a="last-run" (click)="lastRun.set(true)"><span class="ci ci-history"></span> Show the last run</button></p>
+                            <p>Press <b>Run</b> above, or play it in a terminal:</p>
+                          } @else {
+                            <p>Not played yet. Press <b>Run</b> above, or play it in a terminal:</p>
+                          }
+                          <p><code>{{ playCommand(s) }}</code> <button type="button" class="ib" title="Copy the command" (click)="copy(playCommand(s))"><span class="ci" [class.ci-link]="copiedCmd() !== playCommand(s)" [class.ci-check]="copiedCmd() === playCommand(s)"></span></button></p>
+                        }
+                      </div>
+                    </div>
                   </div>
                 } @else {
                   @if (timelineOpen() && trace(); as t) {
@@ -183,26 +247,26 @@ const PLAY_MS = 2500;
                       <div class="pv-verdict" [class]="'pv-verdict v-' + (s.result.verdict ?? 'none')">
                         <ng-container *ngTemplateOutlet="state; context: { $implicit: s.result.verdict ?? 'none' }" />
                         <b>{{ s.result.verdict ?? '—' }}</b>
+                        @if (s.status.state === 'stale') { <span class="ci ci-sync fv-stale" [title]="'Out of date: ' + s.status.reasons.join('; ')"></span> }
                         <span class="soft">{{ passed(s) }} of {{ s.result.steps.length }} steps passed</span>
+                        @if (totalTime(); as t) { <span class="soft" data-k="total" title="The whole run, from the tester's start to its finish">· {{ t }}</span> }
+                        <span class="sp"></span>
+                        <button type="button" class="ib" data-a="unfold-all" [title]="opened().size ? 'Fold every step' : 'Unfold every step'" (click)="twistAll()"><span class="ci" [class.ci-unfold]="!opened().size" [class.ci-fold]="opened().size"></span></button>
                       </div>
-                      @if (s.status.state === 'stale') {
-                        <div class="pv-stale" data-k="stale">
-                          <div class="pv-stale-head"><span class="ci ci-sync"></span> <b>Out of date</b> <span class="soft">— this result may no longer say how the app behaves</span></div>
-                          @for (why of s.status.reasons; track why) { <div class="pv-stale-why">· {{ why }}</div> }
-                          @if (s.status.changed.length) {
-                            <details class="pv-stale-files"><summary>{{ s.status.changed.length }} changed {{ s.status.changed.length === 1 ? 'file' : 'files' }}</summary>
-                              @for (f of s.status.changed; track f) { <div class="mono">{{ f }}</div> }
-                            </details>
-                          }
-                          <div class="pv-stale-cmd"><span class="soft">Play it again:</span> <code>{{ playCommand(s) }}</code>
-                            <button type="button" class="ib" title="Copy the command" (click)="copy(playCommand(s))"><span class="ci" [class.ci-link]="copiedCmd() !== playCommand(s)" [class.ci-check]="copiedCmd() === playCommand(s)"></span></button></div>
+                      @if (backgroundCount(); as k) {
+                        <div class="pv-step" data-a="background" (click)="backgroundOpen.set(!backgroundOpen())">
+                          <div class="pv-step-head">
+                            <span class="pv-twist"><span class="ci" [class.ci-chevron-down]="backgroundOpen()" [class.ci-chevron-right]="!backgroundOpen()"></span></span>
+                            <span class="pv-text"><b>Background</b> <span class="soft">· {{ k }} {{ k === 1 ? 'step' : 'steps' }}, before every scenario of the file</span></span>
+                          </div>
                         </div>
                       }
                       @for (st of steps(); track st.n) {
-                        <div class="pv-step" [class.on]="st.n === spot()?.step" [attr.data-step]="st.n" (click)="pick(st.n)">
+                        <div class="pv-step" [class.on]="st.n === spot()?.step" [attr.data-step]="st.n" (click)="pick(st.n)"
+                             [style.display]="st.background && !backgroundOpen() && st.n !== spot()?.step ? 'none' : null" [style.padding-left.px]="st.background ? 18 : null">
                           <div class="pv-step-head">
-                            @if (actionCount(st); as k) {
-                              <button type="button" class="pv-twist" [attr.data-a]="'twist-' + st.n" [title]="(isOpen(st) ? 'Fold' : 'Unfold') + ' its ' + k + (k === 1 ? ' action' : ' actions') + ' (' + (isOpen(st) ? '↑' : '↓') + ')'" (click)="$event.stopPropagation(); twist(st)">
+                            @if (stepLogs().get(st.n)?.rows?.length) {
+                              <button type="button" class="pv-twist" [attr.data-a]="'twist-' + st.n" [title]="isOpen(st) ? 'Fold (↑)' : 'Unfold what the tester did (↓)'" (click)="$event.stopPropagation(); twist(st)">
                                 <span class="ci" [class.ci-chevron-down]="isOpen(st)" [class.ci-chevron-right]="!isOpen(st)"></span>
                               </button>
                             } @else { <span class="pv-twist"></span> }
@@ -210,6 +274,7 @@ const PLAY_MS = 2500;
                             <span class="mono pv-n">{{ pad(st.n) }}</span>
                             <span class="pv-text">
                               @let sp = split(st.text);
+                              @if (sp.mark; as mk) { <span [class]="'ci fv-mark ' + mk.icon" [title]="mk.title"></span> }
                               {{ sp.head }}
                               @if (sp.rows) {
                                 <table class="pv-table-data">@for (r of sp.rows; track $index) { <tr>@for (c of r; track $index) { <td>{{ c }}</td> }</tr> }</table>
@@ -218,18 +283,13 @@ const PLAY_MS = 2500;
                             </span>
                             @if (stepNotes().get(st.n); as k) { <span class="ex-notes" [title]="k + (k === 1 ? ' note' : ' notes')"><span class="ci ci-comment"></span>{{ k }}</span> }
                           </div>
+                          @if (stepLogs().get(st.n); as log) {
+                            <fv-step-log [rows]="log.rows" [ms]="log.ms" [open]="isOpen(st)" [current]="inside() && st.n === spot()?.step ? spot()!.action : null"
+                                         (toggled)="twist(st)" (picked)="pickAction(st.n, $event)" />
+                          }
                           @if (st.n === spot()?.step) {
                             @if (people().length > 1 && ownerOf(st)) { <div class="pv-who soft">in {{ ownerOf(st) }}'s browser</div> }
                             @if (st.played?.note; as tn) { <p class="pv-note">{{ tn }}</p> }
-                            @if (inside()) {
-                              <ol class="pv-actions" data-k="actions">
-                                @for (a of actions(); track $index; let i = $index) {
-                                  <li [class.on]="i === spot()?.action" [class.err]="!!a.error" [attr.data-action]="i + 1" (click)="$event.stopPropagation(); pickAction(i)">
-                                    <span class="mono soft">{{ i + 1 }}</span><span>{{ a.title }}@if (a.error) {<span class="pv-err"> — {{ a.error }}</span>}</span>
-                                  </li>
-                                } @empty { <li class="soft">No actions in this step.</li> }
-                              </ol>
-                            }
                           }
                         </div>
                       }
@@ -388,6 +448,8 @@ export class FeaturesPage implements OnDestroy {
   protected readonly info = signal<FeaturesInfo | null>(null);
   protected readonly config = signal<Config | null>(null);
   protected readonly error = signal<string | null>(null);
+  /** Why the last Run did not start, next to the button. */
+  protected readonly runError = signal<string | null>(null);
   protected readonly theme = signal<'dark' | 'light'>(kept(THEME) === 'light' ? 'light' : 'dark');
   /** The scenarios' tree: folded by default, the player takes the room; the activity bar opens it. */
   protected readonly explorerOpen = signal(kept(EXPLORER) === 'yes');
@@ -406,8 +468,15 @@ export class FeaturesPage implements OnDestroy {
   /** The person whose browser is shown when the step itself does not say (it has no group in any trace). */
   private readonly chosen = signal('');
   /** A moment picked on the film: its frame is shown until the next move. */
+  protected readonly calls = signal<CallsModel | null>(null);
+  /** An out-of-date result is shown only when asked for. */
+  protected readonly lastRun = signal(false);
+  /** The steps unfolded by hand: they stay so while you go from step to step. */
+  protected readonly opened = signal<ReadonlySet<number>>(new Set());
   protected readonly seek = signal<number | null>(null);
   protected readonly playing = signal(false);
+  /** The Run button's chevron menu: Run headed. */
+  protected readonly runMenu = signal(false);
   private playTimer: ReturnType<typeof setInterval> | null = null;
   protected readonly drawer = signal<'none' | 'network' | 'console'>('none');
   protected readonly wholeRun = signal(false);
@@ -447,6 +516,8 @@ export class FeaturesPage implements OnDestroy {
     return this.views.own('features', tree.root.children['primary']?.segments.map((s) => s.path) ?? []).join('/');
   });
   protected readonly scenario = computed(() => this.info()?.scenarios.find((s) => s.id === this.path()) ?? null);
+  /** Which run is shown: the scenario and when its result was left. */
+  private readonly shownRun = computed(() => { const s = this.scenario(); return s ? `${s.id} ${s.result?.taken ?? ''}` : ''; });
   protected readonly feature = computed(() => this.scenario()?.feature ?? (this.info()?.scenarios.some((s) => s.feature === this.path()) ? this.path() : null));
 
   /** Folders, feature files and, under each file, its scenarios: as VS Code's Testing view lists tests. A chain
@@ -502,14 +573,20 @@ export class FeaturesPage implements OnDestroy {
     const played = new Map((s.result?.steps ?? []).map((p) => [Number(p.n), p]));
     return s.steps.map((st) => ({ n: st.n, text: st.text, background: st.background, played: played.get(st.n) ?? null }));
   });
+  /** The Background's steps are folded under one row until it is opened. */
+  protected readonly backgroundOpen = signal(false);
+  protected readonly backgroundCount = computed(() => this.steps().filter((st) => st.background).length);
   protected readonly spotStep = computed(() => { const sp = this.spot(); return sp ? this.steps().find((s) => s.n === sp.step) ?? null : null; });
 
-  /** Whose browser a step happened in: the tester's word, else the trace that has its group. */
+  /** Whose browser a step happened in: the tester's word, else the trace with the most of it (a browser started again leaves more than one). */
   protected ownerOf = (st: Step | null): string => {
     if (!st) return '';
     const people = this.people(), traces = this.traces();
-    if (st.played?.person && people.includes(st.played.person) && traces[st.played.person]?.steps.some((g) => g.n === st.n)) return st.played.person;
-    return people.find((p) => traces[p]?.steps.some((g) => g.n === st.n)) ?? (st.played?.person && people.includes(st.played.person) ? st.played.person : '');
+    const did = (p: string) => traces[p]?.steps.find((g) => g.n === st.n)?.actions.length ?? -1;
+    const said = st.played?.person && people.includes(st.played.person) ? st.played.person : '';
+    if (said && did(said) > 0) return said;
+    const most = people.reduce((best, p) => (did(p) > did(best) ? p : best), said || (people[0] ?? ''));
+    return did(most) >= 0 ? most : said;
   };
   /** The browser shown now: the step's own, or the one picked. */
   protected readonly personOf = computed(() => this.ownerOf(this.spotStep()) || this.chosen() || this.people()[0] || '');
@@ -592,9 +669,9 @@ export class FeaturesPage implements OnDestroy {
   protected readonly totals = computed(() => {
     const all = this.info()?.scenarios ?? [];
     return {
-      pass: all.filter((s) => s.result?.verdict === 'pass').length,
-      fail: all.filter((s) => s.result && s.result.verdict !== 'pass').length,
-      none: all.filter((s) => !s.result).length,
+      pass: all.filter((s) => this.validResult(s)?.verdict === 'pass').length,
+      fail: all.filter((s) => { const r = this.validResult(s); return r && r.verdict !== 'pass'; }).length,
+      none: all.filter((s) => !this.validResult(s)).length,
     };
   });
 
@@ -614,12 +691,17 @@ export class FeaturesPage implements OnDestroy {
       });
     });
     // a scenario opened (or played again): its people's traces, and the spot from the address or the first step
+    // (not at each reading of the report: what you unfolded stays)
     effect(() => {
-      const s = this.scenario();
-      const taken = s?.result?.taken;
+      this.shownRun();
       untracked(() => {
+        const s = this.scenario();
+        const taken = s?.result?.taken;
         this.stop();
         this.traces.set({});
+        this.calls.set(null);
+        this.opened.set(new Set());
+        this.lastRun.set(false);
         this.seek.set(null);
         this.composing.set(false); this.draft.set(null); this.activeNote.set(null);
         if (!s) { this.spot.set(null); return; }
@@ -655,22 +737,32 @@ export class FeaturesPage implements OnDestroy {
       });
     });
     window.addEventListener('keydown', this.keys);
+    window.addEventListener('pointerdown', this.closeRunMenu);
     // the report is read again when the page comes back into view: what was played meanwhile shows up
     window.addEventListener('focus', this.reread);
   }
 
+  /** Reads the report again every 2 s while the page is in view: an edited feature file, or a run, shows up at once. */
+  private readonly poll = setInterval(() => { if (document.visibilityState === 'visible') void this.load(); }, 2000);
+
   ngOnDestroy() {
     window.removeEventListener('keydown', this.keys);
+    window.removeEventListener('pointerdown', this.closeRunMenu);
     window.removeEventListener('focus', this.reread);
+    clearInterval(this.poll);
     this.stop();
   }
 
   private async loadTraces(s: Scenario, taken: string | undefined) {
     const people = this.people();
     const got: Record<string, TraceModel> = {};
-    await Promise.all(people.map(async (p) => { try { got[p] = await this.api.getTrace(s.id, p); } catch { /* no trace: the step frames still show */ } }));
+    const [calls] = await Promise.all([
+      this.api.getCalls(s.id).catch(() => null),
+      ...people.map(async (p) => { try { got[p] = await this.api.getTrace(s.id, p); } catch { /* no trace: the step frames still show */ } }),
+    ]);
     if (this.scenario()?.id !== s.id || this.scenario()?.result?.taken !== taken) return;
     this.traces.set(got);
+    this.calls.set(calls);
   }
 
   private readonly keys = (e: KeyboardEvent) => {
@@ -679,9 +771,9 @@ export class FeaturesPage implements OnDestroy {
     if (el?.matches?.('textarea, input:not([type=checkbox]), select') || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); this.next(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); this.prev(); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); if (!this.inside()) this.stepInto(); else this.next(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); if (this.inside()) this.stepOut(); else this.prev(); }
-    else if (e.key === 'Escape') { if (this.composing()) this.cancelNote(); else if (this.inside()) this.stepOut(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); this.down(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); const st = this.spotStep(); if (st && this.isOpen(st)) this.twist(st); else this.prev(); }
+    else if (e.key === 'Escape') { if (this.runMenu()) this.runMenu.set(false); else if (this.composing()) this.cancelNote(); else if (this.inside()) this.stepOut(); }
     else if (e.key === ' ') { e.preventDefault(); this.togglePlay(); }
     else if (e.key === 't' || e.key === 'T') this.toggleTimeline();
   };
@@ -693,9 +785,21 @@ export class FeaturesPage implements OnDestroy {
       catch (e) { this.notesError.set(`The notes cannot be read: ${(e as Error).message}`); }
       this.config.set(config);
       this.info.set(info);
+      this.error.set(null);
     } catch (e) {
       this.error.set((e as Error).message);
     }
+  }
+
+  /** A press outside the Run button and its menu closes the menu. */
+  private readonly closeRunMenu = (e: PointerEvent) => { if (!(e.target as Element).closest('.fv-run-split')) this.runMenu.set(false); };
+
+  /** Plays the scenario through the server, headed: its browser in a window; the 2 s reading shows it playing, then its result. */
+  protected async run(s: Scenario, headed = false) {
+    this.runMenu.set(false);
+    this.runError.set(null);
+    try { await this.api.playScenario(s.id, headed); } catch (e) { this.runError.set((e as Error).message); return; }
+    await this.load();
   }
 
   protected go(id: string, replace = false) {
@@ -709,8 +813,10 @@ export class FeaturesPage implements OnDestroy {
 
   /** A scenario's state, or a feature's: failed when one failed, passed when all passed, playing while one plays. */
   private stateOf(s: Scenario): State {
-    return s.playing ? 'playing' : (s.result?.verdict ?? 'none');
+    return s.playing ? 'playing' : (this.validResult(s)?.verdict ?? 'none');
   }
+  /** Its last run, unless the scenario, its app.md or the code it covers changed since: that run is out of sync. */
+  protected validResult = (s: Scenario) => (s.status.state === 'stale' ? null : s.result);
   private stateOfAll(all: Scenario[]): State {
     const st = all.map((s) => this.stateOf(s));
     if (st.includes('playing')) return 'playing';
@@ -720,8 +826,8 @@ export class FeaturesPage implements OnDestroy {
   }
   private tallyOf(all: Scenario[]) {
     if (!all.length) return undefined;
-    const pass = all.filter((s) => s.result?.verdict === 'pass').length;
-    const fail = all.filter((s) => s.result && s.result.verdict !== 'pass').length;
+    const pass = all.filter((s) => this.validResult(s)?.verdict === 'pass').length;
+    const fail = all.filter((s) => { const r = this.validResult(s); return r && r.verdict !== 'pass'; }).length;
     const stale = all.filter((s) => s.status?.state === 'stale').length;
     return { pass, all: all.length, stale, title: `${pass} passed, ${fail} failed, ${all.length - pass - fail} not played, of ${all.length}${stale ? `; ${stale} out of date` : ''}` };
   }
@@ -732,11 +838,19 @@ export class FeaturesPage implements OnDestroy {
   };
 
   /** A step's words, its data table (as rows of cells) and anything else under it (a doc string). */
+  /** "[TODO]", "[FIX]" or "[LATER]" right after a step's keyword: what is left to do there, shown as an icon. */
+  private readonly MARKS: Record<string, { icon: string; title: string }> = {
+    TODO: { icon: 'ci-sparkle', title: 'TODO: a new feature, still to be built' },
+    FIX: { icon: 'ci-bug', title: 'FIX: built, but it does not do this yet' },
+    LATER: { icon: 'ci-watch', title: 'LATER: left for later on purpose' },
+  };
   protected split = (text: string) => {
-    const [head, ...more] = text.split('\n');
+    const [first, ...more] = text.split('\n');
+    const m = /^(\S+)\s+\[(TODO|FIX|LATER)\]\s*/.exec(first);
+    const head = m ? `${m[1]} ${first.slice(m[0].length)}` : first;
     const rows = more.filter((l) => /^\s*\|/.test(l)).map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
     const rest = more.filter((l) => !/^\s*\|/.test(l)).join('\n').trim();
-    return { head, rows: rows.length ? rows : null, rest: rest || null };
+    return { head, mark: m ? this.MARKS[m[2]] : null, rows: rows.length ? rows : null, rest: rest || null };
   };
   protected host = (u: string) => { try { return new URL(u).host; } catch { return ''; } };
   protected pathOf = (u: string) => { try { const x = new URL(u); return x.pathname + x.search; } catch { return u; } };
@@ -769,7 +883,7 @@ export class FeaturesPage implements OnDestroy {
     this.spot.set({ step: n, action });
     if (this.inside() && !this.actions().length) this.spot.set({ step: n, action: null });
   }
-  protected pickAction(i: number) { const sp = this.spot(); if (!sp) return; this.moved(); this.spot.set({ step: sp.step, action: i }); }
+  protected pickAction(n: number, i: number) { this.moved(); this.inside.set(true); this.spot.set({ step: n, action: i }); }
   protected canNext = computed(() => {
     const sp = this.spot(), all = this.steps();
     if (!sp) return false;
@@ -805,14 +919,39 @@ export class FeaturesPage implements OnDestroy {
       if (this.inside() && this.actions().length) this.spot.set({ step: all[i - 1].n, action: this.actions().length - 1 });
     }
   }
-  /** How many actions a step has in its person's trace: its chevron says it, and unfolds them. */
-  protected actionCount = (st: Step) => this.traces()[this.ownerOf(st)]?.steps.find((g) => g.n === st.n)?.actions.length ?? 0;
-  protected isOpen = (st: Step) => this.inside() && this.spot()?.step === st.n;
-  /** The chevron: unfolds the step's actions and walks them (its first selected), or folds them again. */
+  /** What the tester did in each step, and how long it took: its log's calls with the trace's actions. */
+  protected readonly stepLogs = computed(() => {
+    const calls = this.calls(), traces = this.traces();
+    return new Map(this.steps().map((st) => {
+      const did = calls?.steps.find((c) => c.n === st.n), trace = traces[this.ownerOf(st)];
+      const group = trace?.steps.find((g) => g.n === st.n);
+      return [st.n, { rows: callRows(did?.calls ?? [], group?.actions ?? [], trace?.wall ?? null), ms: did?.ms ?? (group ? group.end - group.start : null) }];
+    }));
+  });
+  protected readonly totalTime = computed(() => {
+    const r = this.scenario()?.result;
+    const ms = this.calls()?.ms ?? Date.parse(r?.finished ?? '') - Date.parse(r?.started ?? '');
+    return ms > 0 ? duration(ms) : '';
+  });
+  protected isOpen = (st: Step) => this.opened().has(st.n) || (this.inside() && this.spot()?.step === st.n);
+  /** The chevron: unfolds what the tester did in the step and walks its actions, or folds it again. */
   protected twist(st: Step) {
-    if (this.isOpen(st)) { this.stepOut(); return; }
+    const open = !this.isOpen(st);
+    this.opened.update((was) => { const now = new Set(was); if (open) now.add(st.n); else now.delete(st.n); return now; });
+    if (!open) { if (this.spot()?.step === st.n) this.stepOut(); return; }
     if (this.spot()?.step !== st.n) { this.moved(); this.inside.set(false); this.spot.set({ step: st.n, action: null }); }
     this.stepInto();
+  }
+  /** ↓: unfolds the step, then goes into its actions, then on. */
+  private down() {
+    const st = this.spotStep();
+    if (st && !this.isOpen(st) && this.stepLogs().get(st.n)?.rows.length) this.twist(st);
+    else if (!this.inside() && this.actions().length) this.stepInto();
+    else this.next();
+  }
+  protected twistAll() {
+    if (this.opened().size) { this.opened.set(new Set()); this.stepOut(); }
+    else this.opened.set(new Set(this.steps().filter((st) => this.stepLogs().get(st.n)?.rows.length).map((st) => st.n)));
   }
   protected stepInto() {
     const sp = this.spot();

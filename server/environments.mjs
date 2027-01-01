@@ -24,7 +24,8 @@ import { usageError } from './config.mjs';
 
 export const ENV_FILE = path.join('.verdict', 'environments.json');
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-const TOKEN = /\{\{([A-Za-z][\w-]*)\}\}/g;
+/** {{name}}, also {{ name }}; {{ name() }} is a value the environment works out (for now, the token's fixed value). */
+const TOKEN = /\{\{\s*([A-Za-z][\w-]*)(\(\))?\s*\}\}/g;
 const ORIGIN = /^https?:\/\/(\*\.)?[^\s/*]+$/;
 
 /** The nearest .verdict/environments.json at or above `dir`: { file, doc }, or null. A broken one is an error. */
@@ -122,8 +123,8 @@ export function guardScenarios(guard, envName, scenarios) {
 
 /** Text with its {{tokens}} replaced, in one pass. A token the environment does not give is an error. */
 export function withTokens(text, tokens, where, envName) {
-  return text.replace(TOKEN, (all, k) => {
-    if (!(k in tokens)) throw usageError(`${where} uses {{${k}}}, but ${envName ? `the environment "${envName}" has no such token` : 'there is no such token'} (tokens: ${Object.keys(tokens).join(', ') || 'none'})`);
+  return text.replace(TOKEN, (all, k, call) => {
+    if (!(k in tokens)) throw usageError(`${where} uses ${call ? `{{ ${k}() }}` : `{{${k}}}`}, but ${envName ? `the environment "${envName}" has no such token` : 'there is no such token'} (tokens: ${Object.keys(tokens).join(', ') || 'none'})`);
     return tokens[k];
   });
 }

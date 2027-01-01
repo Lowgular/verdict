@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chooseScenarios, parseFeature, peopleOf, readScenarios, resolveFeaturesDir, stepText } from '../server/features.mjs';
+import { callsOf } from '../server/calls.mjs';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'cli.mjs');
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'verdict-features-')));
@@ -149,4 +150,41 @@ test('a note on a scenario: on a step or on the whole of it, with the trace acti
   }
   const moved = await store.update(n.id, { note: 'fine', step: 9, scenario: 'other' });
   assert.deepEqual([moved.note, moved.step, moved.scenario], ['fine', 5, 'list/a-draft-is-private']);
+});
+
+test('what the tester did: its log\'s browser calls, under the step whose group was open, with their times', () => {
+  let ms = Date.parse('2026-01-01T10:00:00Z'), id = 0;
+  const lines = [];
+  const at = (s) => new Date(ms += s * 1000).toISOString();
+  const call = (tool, input, took, result = 'ok', wait = 1) => {
+    const use = `t${++id}`;
+    lines.push({ type: 'assistant', timestamp: at(wait), message: { content: [{ type: 'tool_use', id: use, name: `mcp__browser__browser_${tool}`, input }] } });
+    lines.push({ type: 'user', timestamp: at(took), message: { content: [{ type: 'tool_result', tool_use_id: use, content: [{ type: 'text', text: result }] }] } });
+  };
+  const group = (t) => `await page.context().tracing.group('${t}');`;
+  const end = 'await page.context().tracing.groupEnd();';
+  call('navigate', { url: 'http://app/' }, 2);
+  call('start_tracing', {}, 1);
+  call('run_code_unsafe', { code: `async (page) => { ${group('01 · Given I open "/"')} await page.goto('/'); }` }, 3);
+  call('take_screenshot', { filename: 'out/steps/01.png' }, 1);
+  call('run_code_unsafe', { code: `async (page) => { ${end} }` }, 1);
+  call('snapshot', {}, 1);
+  call('run_code_unsafe', { code: `async (page) => { ${group('02 · When I press it')} await page.getByRole('button').click(); await page.waitForTimeout(5); }` }, 4, '### Error\nTimeoutError: locator.click\nmore');
+  call('take_screenshot', { filename: 'out/steps/02.png' }, 1);
+  // the trace broke: no group, only the step's picture says whose calls these were
+  call('click', { element: 'Send' }, 2);
+  call('take_screenshot', { filename: 'out/steps/03.png' }, 1);
+  call('run_code_unsafe', { code: `async (page) => { ${group('04 · Then a')} await page.count(); ${end} ${group('05 · And b')} await page.count(); ${end} }` }, 2);
+  const m = callsOf(lines.map((l) => JSON.stringify(l)).join('\n') + '\nnot json');
+  assert.deepEqual(m.steps.map((s) => [s.n, s.calls.map((c) => c.title)]), [
+    [1, ['Navigate http://app/', 'Run code: navigate', 'Take a picture 01.png']],
+    [2, ['Read the page', 'Run code: click, wait', 'Take a picture 02.png']],
+    [3, ['Click Send', 'Take a picture 03.png']],
+    [4, ['Run code: read']], [5, ['Run code: read']],
+  ]);
+  assert.equal(m.steps[1].calls[1].error, 'TimeoutError: locator.click');
+  assert.doesNotMatch(m.steps[1].calls[1].code, /tracing/, 'the code it ran, without the evidence');
+  assert.deepEqual(m.steps.map((s) => s.ms), [12000, 8000, 4000, null, null], 'a call shared by two steps gives neither a time');
+  assert.equal(m.ms, 29000);
+  assert.deepEqual(callsOf('plain text of another harness'), { ms: null, steps: [] });
 });

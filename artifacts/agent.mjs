@@ -56,7 +56,7 @@ export function harnessOf(env = process.env) {
 /** Is what the harness needs there? [what, there, where — or how to get it], from `<harness> check`. */
 export function harnessCheck(harness, env = process.env) {
   if (!fs.existsSync(harness.script)) return [`the harness ${harness.name}`, false, `${harness.script}: no such script`];
-  const r = spawnSync(SH, [harness.script, 'check'], { env, encoding: 'utf8' });
+  const r = spawnSync(SH, [harness.script, 'check'], { env: { ...env, ...langsmithEnv(env, true) }, encoding: 'utf8' });
   const [what, detail = ''] = (r.stdout || r.stderr || '').trim().split('\t');
   return [what || `the harness ${harness.name}`, r.status === 0, detail];
 }
@@ -64,9 +64,31 @@ export function harnessCheck(harness, env = process.env) {
 /** What a harness may let its agent do, from the browser's MCP tools and the plain capabilities. */
 export const allowOf = (mcpTools, capabilities) => [...mcpTools.map((t) => `mcp:${t.replace(/^mcp__/, '')}`), ...capabilities];
 
-function harnessEnv({ model, mcp, allow, dirs = [], who, prompt, dry }) {
+/**
+ * LangSmith tracing, a setting of the harness, per person: the LangSmith agent (or project) the agents' traces go to
+ * (none: no tracing), the person's key and the server (EU accounts need theirs). The key never goes to a dry run.
+ */
+const langsmithEnv = (env = process.env, dry = false) => {
+  const agent = setting('VERDICT_LANGSMITH_AGENT', env);
+  const project = setting('VERDICT_LANGSMITH_PROJECT', env);
+  if (!agent && !project) return {};
+  const key = setting('VERDICT_LANGSMITH_API_KEY', env) || setting('LANGSMITH_API_KEY', env);
+  const endpoint = setting('VERDICT_LANGSMITH_ENDPOINT', env) || setting('LANGSMITH_ENDPOINT', env);
   return {
+    ...(agent ? { VERDICT_LANGSMITH_AGENT: agent } : {}),
+    ...(project ? { VERDICT_LANGSMITH_PROJECT: project } : {}),
+    ...(key ? { VERDICT_LANGSMITH_API_KEY: dry ? '<the key>' : key } : {}),
+    ...(endpoint ? { VERDICT_LANGSMITH_ENDPOINT: endpoint } : {}),
+  };
+};
+
+function harnessEnv({ model, mcp, allow, dirs = [], who, prompt, dry, trace, settings = {} }) {
+  const langsmith = langsmithEnv({ ...settings, ...process.env }, dry);
+  return {
+    ...settings,
     ...process.env,
+    ...langsmith,
+    ...(trace && Object.keys(langsmith).length ? { VERDICT_TRACE_METADATA: JSON.stringify(trace) } : {}),
     VERDICT_MODEL: model, VERDICT_MCP_CONFIG: mcp, VERDICT_ALLOW: allow.join(' '), VERDICT_ADD_DIRS: dirs.join(path.delimiter),
     ...(prompt ? { VERDICT_PROMPT_FILE: prompt } : {}),
     ...(who ? { VERDICT_LOGIN: who.name, VERDICT_LOGIN_FROM: who.from, ...(dry ? {} : { [who.name]: who.value }) } : {}),
@@ -75,8 +97,8 @@ function harnessEnv({ model, mcp, allow, dirs = [], who, prompt, dry }) {
 }
 
 /** The command as a person would type it, as the harness prints it: the brief and the token left out. */
-export function commandLine({ harness, cwd, who, model, mcp, allow, dirs, log }) {
-  const r = spawnSync(SH, [harness.script], { cwd, env: harnessEnv({ model, mcp, allow, dirs, who, dry: true }), encoding: 'utf8' });
+export function commandLine({ harness, cwd, who, model, mcp, allow, dirs, log, trace, settings }) {
+  const r = spawnSync(SH, [harness.script], { cwd, env: harnessEnv({ model, mcp, allow, dirs, who, dry: true, trace, settings }), encoding: 'utf8' });
   const line = r.status === 0 ? r.stdout.trimEnd() : `${harness.script}: ${(r.stderr || '').trim() || `ended with ${r.status}`}`;
   return `cd ${quote(cwd)}\n${line} > ${quote(log)}`;
 }
@@ -85,7 +107,7 @@ export function commandLine({ harness, cwd, who, model, mcp, allow, dirs, log })
  * Runs one agent to its end, on the harness: the brief goes in a file, what it says to `log`.
  * @returns {Promise<number>} the harness's exit code
  */
-export async function runAgent({ harness, cwd, brief, model, mcp, allow, dirs, log, who = login(), children }) {
+export async function runAgent({ harness, cwd, brief, model, mcp, allow, dirs, log, who = login(), children, trace, settings }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `${NAME}-brief-`));
   const prompt = path.join(tmp, 'brief.md');
   fs.writeFileSync(prompt, brief);
@@ -93,7 +115,7 @@ export async function runAgent({ harness, cwd, brief, model, mcp, allow, dirs, l
   const out = fs.createWriteStream(log);
   try {
     return await new Promise((resolve, reject) => {
-      const child = spawn(SH, [harness.script], { cwd, env: harnessEnv({ model, mcp, allow, dirs, who, prompt }), stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(SH, [harness.script], { cwd, env: harnessEnv({ model, mcp, allow, dirs, who, prompt, trace, settings }), stdio: ['ignore', 'pipe', 'pipe'] });
       children?.add(child);
       child.stdout.pipe(out, { end: false }); child.stderr.pipe(out, { end: false });
       child.on('error', reject);

@@ -65,7 +65,7 @@ export function browserFor(out, env = process.env) {
 export const serverOf = (person) => `browser_${person.replace(/[^A-Za-z0-9_]/g, '_')}`;
 
 /**
- * A browser per person, for one scenario: Playwright's MCP server, headless and isolated, one per person, each
+ * A browser per person, for one scenario: Playwright's MCP server, headless (with headed, in a window) and isolated, one per person, each
  * saving its files into <out>/.tmp/<person>/ — its trace too, with the devtools tools (start and stop tracing)
  * the tester is told to use, a group per step in it; with video, a video too, into <out>/video/<person>/.
  * VERDICT_BROWSER_MCP, when set, is used as it is instead (and then the people share what it gives).
@@ -73,7 +73,7 @@ export const serverOf = (person) => `browser_${person.replace(/[^A-Za-z0-9_]/g, 
  * @param {string[]} people the logins of app.md; none: one browser, "browser"
  * @returns {{ from, config, tools, people: Array<{ person, server }>, file: () => string, done: () => void }}
  */
-export function peopleBrowsers(out, people, env = process.env, { video = false, network = null, secrets = null, httpCredentials = null, images = '' } = {}) {
+export function peopleBrowsers(out, people, env = process.env, { video = false, headed = false, network = null, secrets = null, httpCredentials = null, images = '' } = {}) {
   const given = setting('VERDICT_BROWSER_MCP', env);
   if (given) {
     const b = browserFor(out, env);
@@ -85,7 +85,7 @@ export function peopleBrowsers(out, people, env = process.env, { video = false, 
   const playwright = (person) => ({
     browser: {
       browserName: 'chromium', isolated: true,
-      launchOptions: { headless: true },
+      launchOptions: { headless: !headed },
       contextOptions: { viewport: size, ...(httpCredentials ? { httpCredentials } : {}), ...(video ? { recordVideo: { dir: path.join(out, 'video', person), size } } : {}) },
     },
     outputDir: path.join(out, '.tmp', person),

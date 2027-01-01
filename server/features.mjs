@@ -6,6 +6,7 @@
 // The reader is a small Gherkin reader, enough for feature files as people write them: Feature, its
 // description, Background, Rule with its description, tags, Scenario (and Scenario Outline with its Examples,
 // kept as text), steps with their doc strings and tables.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -95,6 +96,40 @@ export function resolveFeaturesDir(from = process.cwd()) {
 /** Folders never searched for feature files: dependencies and what builds leave. */
 const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', 'out', 'target', 'vendor', 'storybook-static']);
 
+/** Whether a path (relative to the features folder) is one of its feature files: not under a skipped or hidden folder. */
+export const isFeatureFile = (rel) => rel.endsWith('.feature') && !rel.split('/').some((p) => p.startsWith('.') || SKIP.has(p));
+
+/** Where feature files are read from: the folder itself. Another source (a commit: git.mjs) has the same two functions. */
+export const folderSource = (dir) => ({ files: () => featureFiles(dir), read: (file) => fs.readFileSync(path.join(dir, file), 'utf8') });
+
+const squash = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+/**
+ * The checksum of what a scenario says a person does and sees: the texts of its steps, Background first, in
+ * order (each with its table or doc string), and its Examples. White space does not count, nor the scenario's
+ * name, its tags, the feature's description or anything outside the scenario: a run belongs to these words,
+ * and to nothing else. Given the step texts a tester wrote into result.json it yields the same.
+ */
+export function checksumOfTexts(texts, examples = '') {
+  return crypto.createHash('sha1').update([...texts.map(squash), '--', squash(examples)].join('\n')).digest('hex').slice(0, 16);
+}
+export const checksumOf = (s) => checksumOfTexts([...(s.background ?? []), ...(s.steps ?? [])].map((x) => x.text + (x.extra ? '\n' + x.extra : '')), s.examples ?? '');
+
+/** The nearest app.md above a feature file, up to the features folder: its folder and its words. */
+export function appOf(featureFile, featuresDir) {
+  for (let d = path.dirname(featureFile); ; d = path.dirname(d)) {
+    const f = path.join(d, 'app.md');
+    if (fs.existsSync(f)) return { dir: d, text: fs.readFileSync(f, 'utf8') };
+    if (d === featuresDir || d === path.dirname(d) || !d.startsWith(featuresDir)) return { dir: path.dirname(featureFile), text: '' };
+  }
+}
+
+/** Where to play a scenario from (the folder of its app.md) and its id there. */
+export function playOf(s, featuresDir) {
+  const app = appOf(path.join(featuresDir, s.file), featuresDir);
+  const dir = path.relative(featuresDir, app.dir).split(path.sep).join('/');
+  return { dir, id: dir ? s.id.slice(dir.length + 1) : s.id };
+}
+
 /** The feature files of a folder and of the folders in it, relative to it ("list.feature", "admin/roles.feature"). */
 export function featureFiles(dir) {
   const out = [];
@@ -117,19 +152,22 @@ export function featureFiles(dir) {
  * its artifact goes.
  * @returns {Array<{ id, feature, file, featureName, featureText, background, name, tags, rule, ruleText, steps, line, dir }>}
  *   file: the feature file, relative to the folder; feature: that path without ".feature";
- *   id: "<feature>/<scenario slug>" (unique: a repeated name gets -2, -3); dir: <folder>/<id>
+ *   id: "<feature>/<scenario slug>" (unique: a repeated name gets -2, -3); dir: <folder>/<id>;
+ *   checksum: of its steps (checksumOf). source: where the files are read from (the folder, or a commit)
  */
-export function readScenarios(dir) {
+export function readScenarios(dir, source = folderSource(dir)) {
   const out = [];
-  for (const file of featureFiles(dir)) {
+  for (const file of source.files()) {
     const feature = file.slice(0, -'.feature'.length).split('/').map((p) => (isName(p) ? p : slug(p))).join('/');
-    const parsed = parseFeature(fs.readFileSync(path.join(dir, file), 'utf8'));
+    let text; try { text = source.read(file); } catch { continue; }
+    const parsed = parseFeature(text);
     const seen = new Map();
     for (const s of parsed.scenarios) {
       const base = slug(s.name);
       const n = (seen.get(base) ?? 0) + 1; seen.set(base, n);
       const id = `${feature}/${n > 1 ? `${base}-${n}` : base}`;
-      out.push({ id, feature, file, featureName: parsed.name, featureText: parsed.description, background: parsed.background, ...s, dir: path.join(dir, id) });
+      const one = { id, feature, file, featureName: parsed.name, featureText: parsed.description, background: parsed.background, ...s, dir: path.join(dir, id) };
+      out.push({ ...one, checksum: checksumOf(one) });
     }
   }
   return out;

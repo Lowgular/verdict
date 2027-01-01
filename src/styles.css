@@ -603,3 +603,105 @@ button.pv-twist:hover { color: var(--v-text); background: var(--v-hover); }
 .pv-stale-files .mono { font-size: 11.5px; overflow-wrap: anywhere; }
 .pv-stale-cmd { margin-top: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pv-stale-cmd code, .fv-empty code { background: var(--v-input); padding: 1px 5px; border-radius: 3px; font-size: 11.5px; overflow-wrap: anywhere; }
+
+/* ---- the features view: the range, what it changed, its log, a file's diff, what was decided of a note ---- */
+.rg-bar { flex: 0 0 32px; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: var(--v-tabs); border-bottom: 1px solid var(--v-border); color: var(--v-text); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.rg-bar .ci { font-size: 14px; vertical-align: -3px; }
+.rg-branch { color: var(--v-soft); margin-right: 4px; }
+.rg-chip, .nt-chip { border: 1px solid var(--v-border); background: none; color: var(--v-soft); border-radius: 10px; padding: 0 9px; height: 20px; font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+.rg-chip:hover:not(:disabled), .nt-chip:hover:not(:disabled) { color: var(--v-text); border-color: var(--v-soft); }
+.rg-chip.on, .nt-chip.on { background: var(--v-accent); border-color: var(--v-accent); color: #fff; }
+.rg-chip:disabled { opacity: .45; cursor: default; } .nt-chip:disabled { cursor: default; }
+.rg-chip .ci { font-size: 12px; vertical-align: 0; }
+.rg-sep { width: 1px; height: 16px; background: var(--v-border); margin: 0 4px; }
+.rg-field { display: inline-flex; align-items: center; gap: 5px; color: var(--v-soft); }
+.rg-field input { width: 92px; height: 21px; background: var(--v-input); color: var(--v-text); border: 1px solid var(--v-border); border-radius: 3px; padding: 0 6px; font-size: 11.5px; }
+.rg-field input:focus { outline: 1px solid var(--v-accent); }
+.rg-error { color: var(--v-error); } .rg-note { color: var(--v-soft); } .rg-sum { color: var(--v-soft); margin-right: 2px; }
+.rg-warn { color: var(--v-git-M); margin-left: 6px; } .rg-ok { color: var(--v-git-A); margin-left: 6px; }
+.ex-row .ex-st { flex: 0 0 auto; width: 12px; text-align: center; font-size: 11px; font-weight: 600; margin-left: 2px; }
+.ex-row.fv-tc.git-A .ex-st, .ex-row.file.git-A .ex-st { color: var(--v-git-A); } .ex-row.git-M .ex-st { color: var(--v-git-M); } .ex-row.git-D .ex-st { color: var(--v-git-D); }
+.ex-row.fv-dim .fv-state, .ex-row.fv-dim .fv-tally { opacity: .45; }
+.ex-row .fv-diff { width: 18px; height: 18px; opacity: 0; } .ex-row:hover .fv-diff, .ex-row.on .fv-diff { opacity: 1; }
+.fv-tree { flex: 1 1 auto; min-height: 60px; }
+.lg { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--v-border); max-height: 45%; }
+.lg.open { flex: 0 1 45%; }
+.lg-title { cursor: pointer; padding-left: 8px; flex: 0 0 28px; height: 28px; }
+.lg-tickets { text-transform: none; letter-spacing: 0; color: var(--v-link); font-size: 11px; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+.lg-list { overflow: auto; min-height: 0; padding-bottom: 6px; }
+.lg-row { padding: 4px 10px 5px 12px; cursor: pointer; border-left: 2px solid transparent; }
+.lg-row:hover { background: var(--v-hover); } .lg-row.on { background: var(--v-sel); border-left-color: var(--v-accent); }
+.lg-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--v-text); }
+.lg-head > .ci { font-size: 14px; color: var(--v-soft); flex: 0 0 auto; }
+.lg-subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-n { flex: 0 0 auto; font-size: 11px; display: inline-flex; align-items: center; gap: 2px; color: var(--v-git-M); } .lg-n .ci { font-size: 12px; }
+.lg-n.lg-none { color: var(--v-faint); }
+.lg-meta { display: flex; align-items: center; gap: 6px; margin: 2px 0 0 20px; font-size: 11px; flex-wrap: wrap; }
+.lg-ticket { color: var(--v-link); border: 1px solid var(--v-border); border-radius: 3px; padding: 0 4px; font-weight: 600; }
+.lg-more, .pv-link { background: none; border: 0; padding: 0; color: var(--v-link); cursor: pointer; font-size: inherit; }
+.lg-more:hover, .pv-link:hover { text-decoration: underline; }
+.lg-sub { margin: 2px 0 0 20px; font-size: 11.5px; color: var(--v-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.df-name { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; font-size: 13px; } .df-name.git-A { color: var(--v-git-A); } .df-name.git-M { color: var(--v-git-M); } .df-name.git-D { color: var(--v-git-D); }
+.df-range { font-size: 12px; } .df-count { font-size: 12px; margin-right: 8px; } .df-del { color: var(--v-git-D); }
+.df { flex: 1 1 auto; min-height: 0; overflow: auto; font: 12.5px/19px var(--mono, ui-monospace, Menlo, monospace); padding: 6px 0 40px; background: var(--v-editor); }
+.df-line { display: flex; white-space: pre; min-width: max-content; }
+.df-line.add { background: rgba(115, 201, 145, 0.16); } .df-line.del { background: rgba(199, 78, 57, 0.18); }
+.df-line.head .df-text { font-weight: 600; color: var(--v-link); }
+.df-no { flex: 0 0 38px; text-align: right; color: var(--v-faint); padding-right: 6px; user-select: none; }
+.df-sign { flex: 0 0 16px; text-align: center; color: var(--v-soft); user-select: none; }
+.df-line.add .df-sign { color: var(--v-git-A); } .df-line.del .df-sign { color: var(--v-git-D); }
+.df-text { color: var(--v-text); padding-right: 24px; }
+.fv-detail { display: flex; flex-direction: column; min-height: 0; }
+.pv-run { display: flex; gap: 6px; align-items: flex-start; padding: 7px 12px; border-bottom: 1px solid var(--v-border); font-size: 12px; line-height: 1.45; color: var(--v-soft); }
+.pv-run .ci { flex: 0 0 auto; font-size: 14px; margin-top: 1px; }
+.pv-run.warn { background: rgba(226, 192, 141, .08); color: var(--v-git-M); } .pv-run.del { background: rgba(199, 78, 57, .08); color: var(--v-git-D); }
+.nt-row { display: flex; align-items: center; gap: 5px; margin-top: 6px; flex-wrap: wrap; font-size: 11.5px; }
+.nt-chip { height: 18px; padding: 0 7px; font-size: 11px; }
+.nt-state { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; padding: 1px 6px; border-radius: 3px; background: var(--v-input); color: var(--v-soft); }
+.nt-state.s-accepted { color: var(--v-link); } .nt-state.s-verify { color: var(--v-git-M); background: rgba(226, 192, 141, .14); } .nt-state.s-closed { color: var(--v-git-A); } .nt-state.s-rejected { text-decoration: line-through; }
+.nt-act { border: 1px solid var(--v-border); background: none; color: var(--v-text); border-radius: 3px; height: 21px; padding: 0 8px; font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+.nt-act:hover { background: var(--v-hover); } .nt-act.go { border-color: var(--v-accent); color: var(--v-link); } .nt-act .ci { font-size: 12px; }
+.nt-pic { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 11px; text-decoration: none; } .nt-pic img { width: 96px; border: 1px solid var(--v-border); border-radius: 2px; }
+.ci-git-branch::before { content: '\ea68'; } .ci-git-merge::before { content: '\eafe'; } .ci-git-commit::before { content: '\eafc'; } .ci-arrow-right::before { content: '\ea9c'; }
+.ci-filter::before { content: '\eaf1'; } .ci-diff::before { content: '\eae1'; } .ci-debug-restart::before { content: '\ead2'; } .ci-export::before { content: '\ebac'; } .ci-archive::before { content: '\ea98'; }
+.lg-title > span:not(.sp) { white-space: nowrap; } .lg-tickets { max-width: 40%; }
+.pv-run .pv-link { color: var(--v-link); margin-left: 2px; }
+.rg-field input[data-a="to"] { width: 118px; }
+.df-count { display: inline-flex; gap: 8px; }
+/* a feature file, whole: as it is now (what the range changed marked, what is to play said), or its diff */
+.ci-file-code::before { content: '\eae9'; }
+.fs-tabs { display: inline-flex; gap: 2px; margin-left: 6px; align-self: stretch; }
+.fs-tab { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--v-soft); padding: 0 12px; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.fs-tab:hover:not(:disabled) { color: var(--v-text); } .fs-tab.on { color: var(--v-text); border-bottom-color: var(--v-accent); } .fs-tab:disabled { opacity: .4; cursor: default; }
+.fs-sum { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px; border-bottom: 1px solid var(--v-border); font-size: 12px; color: var(--v-soft); }
+.fs-badge { display: inline-flex; align-items: center; gap: 3px; font: 600 10.5px/16px var(--sans, system-ui); letter-spacing: .03em; text-transform: uppercase; padding: 0 6px; border-radius: 3px; background: var(--v-input); color: var(--v-soft); border: 0; white-space: nowrap; }
+.fs-badge .ci { font-size: 11px; }
+.fs-badge.git-A { color: var(--v-git-A); background: rgba(115, 201, 145, .14); } .fs-badge.git-M { color: var(--v-git-M); background: rgba(226, 192, 141, .14); } .fs-badge.git-D { color: var(--v-git-D); background: rgba(199, 78, 57, .14); }
+.fs-badge.play { color: var(--v-git-M); background: none; border: 1px solid var(--v-git-M); line-height: 14px; } .fs-badge.ok { color: var(--v-git-A); background: none; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px; }
+.fs-gone { cursor: pointer; text-transform: none; letter-spacing: 0; text-decoration: line-through; font-weight: 400; font-size: 11.5px; }
+.fs .df-line { align-items: center; } .fs .df-no { flex-basis: 44px; }
+.fs-bar { flex: 0 0 3px; align-self: stretch; margin-right: 12px; }
+.fs .df-line.chg { background: rgba(115, 201, 145, .09); } .fs .df-line.chg .fs-bar { background: var(--v-git-A); }
+.fs .df-line.sc { cursor: pointer; margin-top: 2px; } .fs .df-line.sc:hover { background: var(--v-hover); }
+.fs .df-line.sc .df-text { padding-right: 12px; }
+.fs-marks { display: inline-flex; align-items: center; gap: 6px; padding-right: 24px; }
+.fs-badge.v-pass { color: var(--v-git-A); background: rgba(115, 201, 145, .14); } .fs-badge.v-fail, .fs-badge.v-blocked { color: var(--v-error); background: rgba(244, 135, 113, .16); }
+/* the tree's filters, the last sync's report, the steps that differ from the run shown */
+.fl-bar { flex: 0 0 auto; display: flex; gap: 5px; padding: 2px 10px 8px 12px; flex-wrap: wrap; }
+.lg-sum { margin: 2px 12px 8px; font-size: 12px; line-height: 1.45; color: var(--v-text); }
+.lg-h { margin: 8px 12px 3px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--v-soft); }
+.lg-why { margin: 2px 0 0 0; font-size: 11.5px; color: var(--v-soft); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lg-row.plain { cursor: default; } .lg-row.plain:hover { background: none; }
+.lg-row .fs-badge { flex: 0 0 auto; }
+.sd { padding: 6px 12px 8px; border-bottom: 1px solid var(--v-border); font-size: 12px; line-height: 1.5; }
+.sd-line { display: flex; gap: 6px; white-space: pre-wrap; } .sd-sign { flex: 0 0 10px; font-weight: 600; }
+.sd-line.add { color: var(--v-git-A); } .sd-line.del { color: var(--v-git-D); }
+.fv-empty .fs-badge { margin-right: 6px; vertical-align: 1px; }
+.sd.sd-in { border: 1px solid var(--v-border); border-radius: 4px; align-self: stretch; max-width: 720px; }
+.fv-state .fv-stale { font-size: 16px; }
+/* a step carries no mark of its own: only the one the run failed at is red, and one not played is faint */
+.pv-step.failed { border-left-color: var(--v-error); } .pv-step.failed .pv-n { color: var(--v-error); }
+.pv-step.unplayed .pv-text, .pv-step.unplayed .pv-n { color: var(--v-faint); }
+.pv-err { color: var(--v-soft); }
+.ex-row.file .ex-name { font-weight: 600; }
+.pv-actions li { cursor: default; } .pv-actions li:hover { background: none; }

@@ -21,6 +21,8 @@ export interface ScenarioResult {
   summary: string;
   started: string | null;
   finished: string | null;
+  /** The run's name in addresses: /runs/<key>/… */
+  key: string;
   steps: PlayedStep[];
   traceFiles: string[];
   /** Only when it was played with --video. */
@@ -41,13 +43,28 @@ export interface Scenario {
   /** When its tester started, while it plays. */
   playing: string | null;
   result: ScenarioResult | null;
-  /** Whether its result still says something about the code: unplayed, fresh, or stale (and why). */
-  status: { state: 'unplayed' | 'fresh' | 'stale'; reasons: string[]; changed: string[] };
+  line: number;
+  /** The checksum of its steps: a run belongs to these words. */
+  checksum: string;
+  /**
+   * new: never played. changed: played, but with other steps (its run is of the earlier ones; diff says which
+   * steps are gone, '-', and which are new, '+'). played: it has a run of its steps as they are.
+   * replay: a sync asked for it to be played again.
+   */
+  status: { state: 'new' | 'changed' | 'played'; replay: boolean; diff: { t: ' ' | '+' | '-'; text: string }[] | null };
   /** Where to play it from (its app.md's folder, relative to the features folder) and its id there. */
   play: { dir: string; id: string };
 }
 /** A result whose scenario is gone (removed, or renamed). */
-export interface Orphan { id: string; scenario: string; verdict: string | null; finished: string | null }
+export interface Orphan { key: string; id: string; scenario: string; verdict: string | null; finished: string | null }
+
+/** The report of the tester's last sync (.verdict/sync/<time>/report.json), shown as it is. */
+export interface SyncReport {
+  at?: string; from?: string; to?: string; summary?: string;
+  merged?: { short: string; subject: string; tickets: string[]; merge: boolean }[];
+  changes?: { action: 'add' | 'edit' | 'remove'; file: string; scenario: string; why: string }[];
+  replay?: string[];
+}
 
 export interface FeaturesInfo {
   name: string;
@@ -60,7 +77,14 @@ export interface FeaturesInfo {
   files: string[];
   scenarios: Scenario[];
   orphans: Orphan[];
+  runs: { store: string; where: string };
+  /** Whether a tester is set (VERDICT_TESTER): the Run button's. */
+  tester: boolean;
+  sync: SyncReport | null;
 }
+
+export type NoteTarget = 'app' | 'scenario' | 'tester';
+export type NoteState = 'open' | 'accepted' | 'rejected' | 'closed';
 
 /** A note on a scenario: on the whole of it (step null) or one step, and the trace's action selected then. */
 export interface FeatureNote {
@@ -84,12 +108,20 @@ export interface FeatureNote {
   y?: number | null;
   /** The panel open when it was written: network or console, :all for the whole run. */
   panel?: string | null;
+  /** What it says is wrong: the app, the scenario or the tester; null: not said. */
+  target?: NoteTarget | null;
+  /** What was decided of it. */
+  state?: NoteState;
+  /** The checksum of the scenario's steps when it was written. */
+  checksum?: string | null;
+  /** Whether the picture it was written on was kept. */
+  picture?: boolean;
   note: string;
   created_at?: string;
   updated_at?: string;
 }
 
-export type NewFeatureNote = Pick<FeatureNote, 'scenario' | 'feature' | 'step' | 'step_text' | 'person' | 'action' | 'ordinal' | 'x' | 'y' | 'panel' | 'note'>;
+export type NewFeatureNote = Pick<FeatureNote, 'scenario' | 'feature' | 'step' | 'step_text' | 'person' | 'action' | 'ordinal' | 'x' | 'y' | 'panel' | 'note' | 'target' | 'checksum'> & { frame?: string | null };
 
 /** One thing the tester asked its browser to do (a call of the Playwright MCP server). Times in ms since 1970. */
 export interface TesterCall { title: string; code: string | null; start: number | null; end: number | null; error: string | null }

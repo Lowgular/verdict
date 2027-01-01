@@ -36,7 +36,7 @@ const note = { screen: 'list-owner', state: 'card', picture: 'built', x: 10.5, y
 
 test('config: which store, and whose notes', () => {
   assert.equal(DEFAULT_REVIEWER, 'reviewer', 'the default reviewer is nobody in particular');
-  assert.deepEqual(readConfig({}, {}), { reviewer: 'reviewer', supabaseUrl: '', supabaseKey: '', notesStore: 'file' });
+  assert.deepEqual(readConfig({}, {}), { reviewer: 'reviewer', supabaseUrl: '', supabaseKey: '', notesStore: 'file', runsStore: 'file', runsDir: '', runsBucket: '', runsProject: '', tester: '' });
   const both = { SUPABASE_URL: 'https://x.supabase.co/', SUPABASE_SERVICE_KEY: 'k' };
   const c = readConfig({ NOTES_REVIEWER: 'env-rev' }, { NOTES_REVIEWER: 'file-rev', ...both });
   assert.deepEqual([c.reviewer, c.notesStore, c.supabaseUrl], ['env-rev', 'supabase', 'https://x.supabase.co'], 'the environment over .env; both set means supabase');
@@ -218,7 +218,7 @@ async function withServer(dir, more, fn) {
 }
 
 async function api(call, store) {
-  assert.deepEqual((await call('GET', '/api/config')).body, { reviewer: 'me', notes: store, view: 'ui', views: { ui: true, code: false, features: false } }, 'the app is told who reviews, which store and what is shown; nothing else');
+  assert.deepEqual((await call('GET', '/api/config')).body, { reviewer: 'me', tester: false, notes: store, view: 'ui', views: { ui: true, code: false, features: false } }, 'the app is told who reviews, which store and what is shown; nothing else');
   assert.deepEqual((await call('GET', '/api/notes')).body, { notes: [] });
   const made = await call('POST', '/api/notes', note);
   assert.deepEqual([made.status, made.body.reviewer, made.body.note, made.body.run, made.body.task], [201, 'me', note.note, 'run-a', 't']);
@@ -245,7 +245,7 @@ test('the server\'s notes API over the file adapter', async () => {
     assert.equal(status, 403, 'only the loopback Host is answered');
   });
   await withServer(dir, { SUPABASE_URL: fake.url, SUPABASE_SERVICE_KEY: fake.key, NOTES_STORE: 'file' }, async (call) => {
-    assert.deepEqual((await call('GET', '/api/config')).body, { reviewer: 'reviewer', notes: 'file', view: 'ui', views: { ui: true, code: false, features: false } }, 'NOTES_STORE=file, with Supabase set up all the same');
+    assert.deepEqual((await call('GET', '/api/config')).body, { reviewer: 'reviewer', tester: false, notes: 'file', view: 'ui', views: { ui: true, code: false, features: false } }, 'NOTES_STORE=file, with Supabase set up all the same');
   });
 });
 

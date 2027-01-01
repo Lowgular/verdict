@@ -136,6 +136,25 @@ function pinOf(input) {
   return { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
 }
 
+//   target      what the note says is wrong: app (the app does the wrong thing), scenario (the feature file says
+//               the wrong thing), tester (the tester played or judged it wrong), or null: not said
+//   state       open, accepted (to be fixed), rejected (not to be), closed (fixed and seen to be)
+//   checksum    of the scenario's steps when the note was made: a note belongs to those words
+export const TARGETS = ['app', 'scenario', 'tester'];
+export const STATES = ['open', 'accepted', 'rejected', 'closed'];
+function judgedOf(input, fresh) {
+  const out = {};
+  if (fresh || 'target' in input) {
+    if (input.target != null && input.target !== '' && !TARGETS.includes(input.target)) throw new NotesError(400, `A note's target is ${TARGETS.join(', ')}, or none`);
+    out.target = input.target || null;
+  }
+  if (fresh || 'state' in input) {
+    if (input.state != null && input.state !== '' && !STATES.includes(input.state)) throw new NotesError(400, `A note's state is ${STATES.join(', ')}`);
+    out.state = input.state || 'open';
+  }
+  return out;
+}
+
 export function cleanNewFeature(input) {
   if (!isObject(input)) throw new NotesError(400, 'Expected a note: a JSON object');
   const step = input.step == null || input.step === '' ? null : Number(input.step);
@@ -148,12 +167,17 @@ export function cleanNewFeature(input) {
     action: shortText(input.action, 500),
     ordinal: input.ordinal == null || input.ordinal === '' ? null : (() => { const o = Number(input.ordinal); if (!Number.isInteger(o) || o < 1) throw new NotesError(400, 'A note\'s ordinal is a whole number from 1, or none'); return o; })(),
     ...pinOf(input),
+    ...judgedOf(input, true),
+    checksum: typeof input.checksum === 'string' && /^[a-f0-9]{8,40}$/.test(input.checksum) ? input.checksum : null,
     panel: input.panel == null || input.panel === '' ? null : (() => { const v = String(input.panel); if (!/^(network|console)(:all)?$/.test(v)) throw new NotesError(400, 'A note\'s panel is network or console (:all for the whole run), or none'); return v; })(),
     note: words(input.note),
   };
 }
 
-/** A note on a scenario keeps where it is: only its words change. */
-export const cleanPatchFeature = cleanPatchCode;
+/** A note on a scenario keeps where it is: its words change, what it is about and what was decided of it. */
+export function cleanPatchFeature(input) {
+  if (!isObject(input)) throw new NotesError(400, 'Expected the fields to change: a JSON object');
+  return { ...('note' in input ? { note: words(input.note) } : {}), ...judgedOf(input, false) };
+}
 
 export const FEATURES = { table: 'feature_notes', cleanNew: cleanNewFeature, cleanPatch: cleanPatchFeature, fromRow: (row) => row };

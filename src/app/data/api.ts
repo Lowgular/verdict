@@ -83,18 +83,26 @@ export class Api {
   getFeatures(): Promise<FeaturesInfo> {
     return this.json('/api/features');
   }
-  /** A tester plays the scenario; the list says it is playing until it is done. */
+  /** A feature file's lines. */
+  getFeatureFile(file: string): Promise<{ file: string; lines: string[] }> {
+    return this.json(`/api/features/file?file=${encodeURIComponent(file)}`);
+  }
+  /** The tester plays the scenario; the list says it is playing until it is done. */
   playScenario(id: string, headed = false): Promise<{ playing: string }> {
     return this.json('/api/features/play', this.body('POST', { id, headed }));
   }
-  getTrace(scenario: string, person: string): Promise<TraceModel> {
-    return this.json(`/api/features/trace?scenario=${encodeURIComponent(scenario)}&person=${encodeURIComponent(person)}`);
+  getTrace(run: string, person: string): Promise<TraceModel> {
+    return this.json(`/api/features/trace?run=${encodeURIComponent(run)}&person=${encodeURIComponent(person)}`);
   }
-  getCalls(scenario: string): Promise<CallsModel> {
-    return this.json<CallsModel>(`/api/features/calls?scenario=${encodeURIComponent(scenario)}`);
+  getCalls(run: string): Promise<CallsModel> {
+    return this.json<CallsModel>(`/api/features/calls?run=${encodeURIComponent(run)}`);
   }
-  traceFile(scenario: string, person: string, entry: string): string {
-    return `/api/features/trace/file?scenario=${encodeURIComponent(scenario)}&person=${encodeURIComponent(person)}&entry=${encodeURIComponent(entry)}`;
+  traceFile(run: string, person: string, entry: string): string {
+    return `/api/features/trace/file?run=${encodeURIComponent(run)}&person=${encodeURIComponent(person)}&entry=${encodeURIComponent(entry)}`;
+  }
+  /** The notes of a state (accepted, open, verify, all…) as a brief for whoever fixes them. */
+  async exportFeatureNotes(state: string): Promise<string> {
+    return (await this.json<{ text: string }>(`/api/features/notes/export?state=${encodeURIComponent(state)}`)).text;
   }
   async listFeatureNotes(): Promise<FeatureNote[]> {
     return (await this.json<{ notes: FeatureNote[] }>('/api/notes/features')).notes;
@@ -102,7 +110,7 @@ export class Api {
   createFeatureNote(note: NewFeatureNote): Promise<FeatureNote> {
     return this.json('/api/notes/features', this.body('POST', note));
   }
-  updateFeatureNote(id: string, note: string): Promise<FeatureNote> {
-    return this.json(`/api/notes/features/${encodeURIComponent(id)}`, this.body('PATCH', { note }));
+  updateFeatureNote(id: string, patch: Partial<Pick<FeatureNote, 'note' | 'target' | 'state'>>): Promise<FeatureNote> {
+    return this.json(`/api/notes/features/${encodeURIComponent(id)}`, this.body('PATCH', patch));
   }
 }

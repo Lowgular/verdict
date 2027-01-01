@@ -4,93 +4,69 @@
 //   <name> view ui        serves the viewer over them (server/)
 //   <name> notes push|pull, <name> import ui-review   move notes and older pictures (server/notes/, server/old-layout.mjs)
 import path from 'node:path';
-import { ARTIFACTS_UI_HELP, artifactsUi } from '../artifacts/ui.mjs';
-import { ARTIFACTS_FEATURES_HELP, artifactsFeatures } from '../artifacts/features.mjs';
-import { FEATURES_SYNC_HELP } from '../artifacts/sync.mjs';
 import { parseArgs } from '../server/args.mjs';
 import { DEFAULT_PORT, NAME, readConfig, ROOT, usageError, VERSION } from '../server/config.mjs';
 
-const usage = () => `${NAME} — review any change to an app the way you would, and keep your review so it can become a judge.
-This first slice is the UI: it photographs an app in the states you describe, shows the pictures, and keeps
-the notes you pin on them. Every command works on the folder you are in.
+const usage = () => `${NAME} — see a project's feature files and the runs a tester left of their scenarios; pin notes on what you
+see, and hand them to whoever fixes it. It plays nothing itself and reads no git: a tester (its own tool)
+leaves the runs, through \`${NAME} runs\`, and says what it synced.
 
 Usage:
-  ${NAME} artifacts ui [--url <address>] [<screenshot id>…] [--parallel <n>] [--model <model>] [--dry-run]
-  ${NAME} artifacts features [--url <address>] [<feature | scenario>…] [--tag <tag>] [--pending | --unplayed | --stale] [--parallel <n>] [--model <model>] [--dry-run]
-  ${NAME} features status [--files]
-  ${NAME} features sync [--from <ref>] [--to <ref>] [--model <model>] [--dry-run]
-  ${NAME} view [--port <n>]
-  ${NAME} view ui [--port <n>]
-  ${NAME} view code [--port <n>] [--checkout <folder>] [--base <ref>]
-  ${NAME} view features [--port <n>]
-  ${NAME} init <source> | sync
-  ${NAME} notes push [--from <file>] | notes pull
-  ${NAME} import ui-review <folder>
+  ${NAME} view [--port <n>]                 the feature files, their runs, your notes
+  ${NAME} status [--json]                   which scenarios are to play
+  ${NAME} scenarios [--to-play] [--json]    every scenario with its words, its checksum and its state (for a tester)
+  ${NAME} runs [--json] | runs begin <scenario id> | runs commit <folder> | runs adopt
+  ${NAME} runs push [--dry-run] [--force] | runs pull
+  ${NAME} notes export [--state <state>] [--json]
+  ${NAME} view features | view ui | view code    one of the three views alone (view ui, view code: see the README)
   ${NAME} --help | --version
 
-artifacts ui
-${ARTIFACTS_UI_HELP}
-
-artifacts features
-${ARTIFACTS_FEATURES_HELP}
-
-features status
-  Every scenario: not played, fresh, or stale (its words, its app.md or a file it covers changed since its
-  run), and the results whose scenario is gone. Exit 1 when something is to play or to clean up.
-
-features sync
-${FEATURES_SYNC_HELP}
-
 view
-  One window for a run's whole review, as an editor lays it out: the code (Explorer), the scenarios (Testing)
-  and the screenshots (UI), each as view code, view features and view ui show it, switched in the activity bar.
-  Run it in a run's tests folder, or anywhere in the run: it finds the screenshot folders (here, ./ui or the
-  run's tests/ui), the feature files (here, tests/features or features) and the checkout with its tag start,
-  and shows the ones there are.
-
-view ui
-  Serves the viewer on http://127.0.0.1:${DEFAULT_PORT}/ — the screenshots of this folder, a state at a time: the
-  picture, its baseline beside it when <screenshot id>/baseline/<state>.png exists, and the notes pinned on them.
+  Serves the viewer on http://127.0.0.1:${DEFAULT_PORT}/. Run it in a project (or a folder of feature files):
+  every .feature under it is listed, each scenario as new (never played), changed (played, but with other
+  steps: what differs is shown) or played (with its verdict). Filters: to play, played today, with notes.
+  A feature file opens whole. Notes are pinned on a run's pictures. The report of the tester's last sync
+  (what was merged, what it did to the scenarios) is shown beside them.
   --port <n>          another port (or set PORT)
 
-view code
-  Serves the code review on http://127.0.0.1:${DEFAULT_PORT}/ — the run's code as an editor shows it: every file of
-  the checkout, the changed ones marked, each change as a diff from where the agent started. Select code (or
-  click in it) on the agent's side and the selection snaps to the syntax node it means; a note goes on that node.
-  Run it anywhere in a run: the run is the nearest folder with a run.json.
-  --checkout <folder> the code (default: <run>/checkout)
-  --base <ref>        what it is compared with (default: the tag start)
-  Notes go to the table code_notes, or to <run>/code/notes.json (see notes, below).
+status
+  Every scenario: new, changed since its run, or played; and how many are to play (new, changed, or asked
+  to be played again by a sync). Exit 1 when some are.
 
-view features
-  Serves the feature review on http://127.0.0.1:${DEFAULT_PORT}/ — the feature files of the features folder (the
-  one you are in, or its tests/features), their scenarios, and what each tester left: the verdict and the
-  steps, each person's video, and Playwright's trace of every action: the report of what artifacts features left.
-
-init <source>, sync
-  The prompts and their baselines usually belong to a task, and each run works in a copy of them.
-  init <source>       makes this folder that copy: the source's app.md, prompts and baselines (never pictures or
-                      notes), and remembers the source in ./verdict.json
-  sync                brings the source's prompts and baselines here again; what this folder made itself —
-                      actual/, notes.json, its settings — is left alone
-  A baseline made in the viewer ("Make it the baseline") is written to the source too, so every other copy
-  gets it on its next sync.
+runs
+  A run is what a tester left of one scenario: result.json, steps/, trace/, video/, agent.log. It is kept under
+  the checksum of the scenario's steps as they were played (Background and Examples included; white space,
+  the scenario's name and the rest of the file do not count), so a run is out of date only when those steps
+  change, and a scenario renamed keeps its run.
+  Where: RUNS_STORE in .env.
+    file (the default)  <project>/.verdict/runs/, or RUNS_DIR: this machine only
+    supabase            that folder, and a bucket of a Supabase project everyone shares: SUPABASE_URL and
+                        SUPABASE_SERVICE_KEY (the notes adapter's), RUNS_BUCKET (default verdict-runs),
+                        RUNS_PROJECT, the folder the runs go under (default: the repository's name). Shared of a run is what the viewer
+                        shows: its result, its log, the step frames and each trace slimmed to what the player
+                        reads (no page files, no DOM snapshots, one screenshot a step); never videos.
+  runs begin <id>     an empty folder for a tester to leave a run in, stamped with the checksum
+  runs commit <dir>   that folder, finished, takes its place in the store
+  runs adopt          moves the runs left beside the feature files (<feature>/<scenario>/) into the store
+  runs push           a shared store: sends the runs of this machine that are not there yet (a committed run is
+                      sent by itself); --dry-run says how much it would take, --force sends them again
+  runs pull           a shared store: brings every file of the runs others left; the viewer and the commands
+                      learn of those runs by themselves, and the viewer brings a run's files when it is opened
 
 notes
   Where notes are kept is chosen in a .env: this folder's, or the nearest one above it:
     NOTES_STORE=supabase|file   unset: supabase when SUPABASE_URL and SUPABASE_SERVICE_KEY are both set, else file
     NOTES_REVIEWER=<name>       whose notes they are (default: reviewer)
-  file is ./notes.json; supabase is the table ui_notes (supabase/schema.sql).
-  notes push          ./notes.json -> ui_notes: adds what is not there yet; the file is never touched
-    --from <file>     an older notes.json (notes on "ui-review/built/<screen>__<state>.png") in its place
-  notes pull          the ui_notes rows of this run -> ./notes.json
+  A note on a scenario says what is wrong (the app, the scenario or the tester) and what was decided of it
+  (open, accepted, rejected, closed); an accepted note whose scenario was played again is to verify.
+  notes export        the notes as a brief for whoever fixes them (a coding agent, a ticket), each with its
+                      scenario, step, what the tester saw and the picture it was written on
+    --state <state>   accepted (default), open, rejected, closed, verify, or all
+    --json            as JSON
+  notes push | pull   the notes on pictures (view ui), between ./notes.json and the table ui_notes
 
-import ui-review <folder>
-  Copies an older ui-review folder's pictures (built/<screen>__<state>.png, built-window/) into the screenshot
-  folders here that have an index.md, as <screen>/actual/<state>.png and actual/window/. Nothing old is removed.
-
-A run: the nearest folder at or above this one with a run.json. Its name, and that file's env, task, agent and
-model, go on every note; without one, this folder's name does.
+The Run button of the viewer runs VERDICT_TESTER (a command, the scenario's id added to it) in the folder of the
+scenario's app.md; without it the viewer shows runs and starts none.
 `;
 
 function fail(message) {
@@ -117,7 +93,26 @@ async function view(kind, args) {
   });
 }
 
+async function notesExport(args) {
+  const { options } = parseArgs(args, { '--state': true, '--json': false });
+  const fs = await import('node:fs');
+  const { resolveFeaturesDir } = await import('../server/features.mjs');
+  const { featureNotesPath, readProject } = await import('../server/status.mjs');
+  const { createNotesStore } = await import('../server/notes/index.mjs');
+  const { FEATURES } = await import('../server/notes/model.mjs');
+  const { exportNotes } = await import('../server/notes/export.mjs');
+  const { describeFolder } = await import('../server/folder.mjs');
+  const dir = resolveFeaturesDir(process.cwd());
+  if (!dir) throw usageError(`no feature files in ${process.cwd()} nor anywhere under it`);
+  const file = featureNotesPath(dir);
+  const store = createNotesStore(readConfig(), describeFolder(dir), { model: FEATURES, file });
+  const pictures = path.join(path.dirname(file), 'note-pictures');
+  const pictureOf = (id) => ['.png', '.jpeg'].map((e) => path.join(pictures, id + e)).find((f) => fs.existsSync(f)) ?? null;
+  console.log(exportNotes(await store.list(), readProject(dir), { state: options.state || 'accepted', json: !!options.json, pictureOf }));
+}
+
 async function notes(args) {
+  if (args[0] === 'export') return notesExport(args.slice(1));
   const { options, rest } = parseArgs(args, { '--from': true });
   const [what, ...more] = rest;
   if (!['push', 'pull'].includes(what) || more.length || (what === 'pull' && options.from)) throw usageError('notes takes push [--from <file>] or pull');
@@ -166,14 +161,10 @@ if (!command || ['--help', '-h', 'help'].includes(command) || all.includes('--he
   console.log(usage());
 } else if (command === '--version' || command === '-v') {
   console.log(VERSION);
-} else if (command === 'artifacts' && kind === 'ui') {
-  artifactsUi(args).then((code) => process.exit(code ?? 0), failed);
-} else if (command === 'artifacts' && kind === 'features') {
-  artifactsFeatures(args).then((code) => process.exit(code ?? 0), failed);
-} else if (command === 'features' && kind === 'sync') {
-  import('../artifacts/sync.mjs').then((m) => m.featuresSync(args)).then((code) => process.exit(code ?? 0), failed);
-} else if (command === 'features' && kind === 'status') {
-  import('../server/status.mjs').then((m) => m.featuresStatus(args)).then((code) => process.exit(code ?? 0), failed);
+} else if (command === 'status' || command === 'scenarios') {
+  import('../server/status.mjs').then((m) => m.statusCommand(all.slice(1), process.cwd(), { scenarios: command === 'scenarios' })).then((code) => { process.exitCode = code ?? 0; }, failed);
+} else if (command === 'runs') {
+  import('../server/status.mjs').then((m) => m.runsCommand(all.slice(1))).then((code) => { process.exitCode = code ?? 0; }, failed);
 } else if (command === 'view' && (kind === 'ui' || kind === 'code' || kind === 'features')) {
   view(kind, args).catch(failed);
 } else if (command === 'view' && (kind === undefined || kind.startsWith('--'))) {
@@ -186,10 +177,8 @@ if (!command || ['--help', '-h', 'help'].includes(command) || all.includes('--he
   importOld(args).catch(failed);
 } else if (command === 'view') {
   fail(`view takes nothing (everything there is) or a kind: ${NAME} view ui, ${NAME} view code, or ${NAME} view features`);
-} else if (command === 'artifacts') {
-  fail(`artifacts takes a kind: ${NAME} artifacts ui, or ${NAME} artifacts features`);
 } else if (command === 'import') {
   fail(`import takes: ui-review <folder>`);
 } else {
-  fail(`no command "${command}" (artifacts ui, artifacts features, view ui, view code, notes push, notes pull, import ui-review)`);
+  fail(`no command "${command}" (view, status, scenarios, runs, notes export)`);
 }

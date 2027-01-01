@@ -38,6 +38,8 @@ export function callRows(calls: TesterCall[], actions: TraceAction[], wall: numb
       </button>
     }
     @if (open()) {
+      <!-- what the tester said of the step, above what it did -->
+      <ng-content />
       <ol class="pv-calls" data-k="actions">
         @for (r of rows(); track $index; let k = $index) {
           <li>
@@ -53,7 +55,7 @@ export function callRows(calls: TesterCall[], actions: TraceAction[], wall: numb
             @if (r.actions.length) {
               <ol class="pv-actions">
                 @for (a of r.actions; track a.index) {
-                  <li [class.on]="a.index === current()" [class.err]="!!a.action.error" [attr.data-action]="a.index + 1" (click)="$event.stopPropagation(); picked.emit(a.index)">
+                  <li [class.err]="!!a.action.error" [attr.data-action]="a.index + 1" (click)="$event.stopPropagation()">
                     <span class="mono soft">{{ a.index + 1 }}</span>
                     <span class="pv-call-t">{{ a.action.title }}@if (a.action.error) {<span class="pv-err"> — {{ a.action.error }}</span>}</span>
                     <span class="soft mono pv-ms">{{ duration(a.action.end - a.action.start) }}</span>

@@ -107,6 +107,12 @@ create table public.feature_notes (
   y real check (y is null or (y >= 0 and y <= 100)),
   -- the panel open when it was written: network, console (:all for the whole run); an older table: alter table public.feature_notes add column panel text;
   panel text check (panel is null or panel ~ '^(network|console)(:all)?$'),
+  -- what it says is wrong, what was decided of it, and the checksum of the scenario's steps when it was written;
+  -- an older table: alter table public.feature_notes add column target text check (target is null or target in ('app', 'scenario', 'tester')),
+  --   add column state text not null default 'open' check (state in ('open', 'accepted', 'rejected', 'closed')), add column checksum text;
+  target text check (target is null or target in ('app', 'scenario', 'tester')),
+  state text not null default 'open' check (state in ('open', 'accepted', 'rejected', 'closed')),
+  checksum text,
   note text not null check (length(btrim(note)) > 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

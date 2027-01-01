@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { DEFAULT_PORT, NAME, readConfig, ROOT, usageError } from './config.mjs';
 import { describeFolder, readSettings } from './folder.mjs';
 import { createNotesStore, NotesError } from './notes/index.mjs';
@@ -13,11 +14,12 @@ import { CODE, FEATURES } from './notes/model.mjs';
 import { CodeError, openSnapshot } from './code/snapshot.mjs';
 import { pointAt } from './code/nodes.mjs';
 import { relatedFiles } from './code/related.mjs';
-import { featureFiles, readScenarios, resolveFeaturesDir } from './features.mjs';
-import { TRACE_VIEWER } from '../artifacts/browser.mjs';
+import { featureFiles, playOf, readScenarios, resolveFeaturesDir } from './features.mjs';
+import { exportNotes } from './notes/export.mjs';
 import { callsModel } from './calls.mjs';
 import { traceEntry, traceModel } from './trace.mjs';
-import { orphansOf, playOf, statusOf } from './status.mjs';
+import { featureNotesPath, readProject, verdictRoot } from './status.mjs';
+import { createRunsStore } from './runs/index.mjs';
 import { makeBaseline, readScreens, restoreBaseline } from './pictures.mjs';
 import { publishBaseline, sourceOf, unpublishBaseline } from './source.mjs';
 import { isName } from './prompts.mjs';
@@ -25,6 +27,8 @@ import { isName } from './prompts.mjs';
 /** Where `ng build` puts the app. */
 export const APP = path.join(ROOT, 'dist', 'app', 'browser');
 export const appBuilt = () => fs.existsSync(path.join(APP, 'index.html'));
+/** Playwright's own trace viewer, a static web app that opens a run's trace zip (the link at the player's top right). */
+const TRACE_VIEWER = (() => { try { return path.join(path.dirname(createRequire(import.meta.url).resolve('playwright-core/package.json')), 'lib', 'vite', 'traceViewer'); } catch { return path.join(ROOT, 'node_modules', 'playwright-core', 'lib', 'vite', 'traceViewer'); } })();
 /** Monaco, the editor of the code view, as its package ships it: loaded by its own AMD loader from /vs/. */
 const MONACO = path.join(ROOT, 'node_modules', 'monaco-editor', 'min', 'vs');
 
@@ -97,9 +101,6 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
   const has = { ui: false, code: false, features: false };
   const stores = {};
   let snapshot = null, code = null, featuresDir = null, uiDir = null, uiFolder = folder, featureNotesFile = null;
-  // the scenarios, read again at most every second and a half: a picture's or a frame's request needs them too
-  let scenariosAt = 0, scenariosKept = [];
-  const scenariosNow = () => { if (Date.now() - scenariosAt > 1500) { scenariosKept = readScenarios(featuresDir); scenariosAt = Date.now(); } return scenariosKept; };
   if (view === 'ui' || ALL) {
     uiDir = ALL ? resolveUiDir(folder) : folder.dir;
     if (uiDir) {
@@ -113,11 +114,8 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     if (!featuresDir && !ALL) throw usageError(`no feature files in ${folder.dir} nor anywhere under it: run this in a folder with .feature files, or above them`);
     if (featuresDir) {
       has.features = true;
-      // a folder of feature files keeps its notes.json; a repository's root (feature files only deeper) keeps
-      // them out of sight, in .verdict/notes.json
-      const own = fs.readdirSync(featuresDir).some((f) => f.endsWith('.feature'));
-      featureNotesFile = own ? path.join(featuresDir, 'notes.json') : path.join(featuresDir, '.verdict', 'notes.json');
-      if (!own) fs.mkdirSync(path.dirname(featureNotesFile), { recursive: true });
+      featureNotesFile = featureNotesPath(featuresDir);
+      fs.mkdirSync(path.dirname(featureNotesFile), { recursive: true });
       stores.features = createNotesStore(config, folder, { model: FEATURES, file: featureNotesFile });
     }
   }
@@ -186,7 +184,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     // /api/config: who is reviewing and where the notes are kept. Never the Supabase address or key.
     if (parts.length === 1 && parts[0] === 'config') {
       only('GET');
-      return send(res, 200, { reviewer: config.reviewer, notes: notes.kind, ...(has.features && featureNotesFile ? { notesFile: path.relative(featuresDir, featureNotesFile) } : {}), view, views: has });
+      return send(res, 200, { reviewer: config.reviewer, tester: !!config.tester, notes: notes.kind, ...(has.features && featureNotesFile ? { notesFile: path.relative(featuresDir, featureNotesFile) } : {}), view, views: has });
     }
     if (has.code && parts[0] === 'code') return codeApi(req, res, parts.slice(1), only);
     if (has.features && parts[0] === 'features') return featuresApi(req, res, parts.slice(1), only);
@@ -226,12 +224,20 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
       if (rest.length > 1) throw new HttpError(404, 'Not found');
       if (!rest.length) {
         only('GET', 'POST');
-        if (req.method === 'GET') return send(res, 200, { notes: await store.list() });
-        return send(res, 201, await store.create(await json(req)));
+        if (req.method === 'GET') return send(res, 200, { notes: (await store.list()).map((n) => (store === stores.features && pictureOf(n.id) ? { ...n, picture: true } : n)) });
+        const given = await json(req);
+        const made = await store.create(given);
+        // a note on a scenario keeps the picture it was written on: the run may be played again
+        if (store === stores.features && typeof given?.frame === 'string') {
+          const pic = frameBytes(given.frame);
+          if (pic) { fs.mkdirSync(picturesDir(), { recursive: true }); fs.writeFileSync(path.join(picturesDir(), made.id + pic.ext), pic.bytes); made.picture = true; }
+        }
+        return send(res, 201, made);
       }
       only('PATCH', 'DELETE');
       if (req.method === 'PATCH') return send(res, 200, await store.update(rest[0], await json(req)));
       await store.remove(rest[0]);
+      if (store === stores.features && /^[\w-]+$/.test(rest[0])) { const pic = pictureOf(rest[0]); if (pic) fs.rmSync(pic, { force: true }); }
       return send(res, 200, { removed: rest[0] });
     }
     throw new HttpError(404, 'Not found');
@@ -269,78 +275,130 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     throw new HttpError(404, 'Not found');
   }
 
-  /** A scenario's result.json, as its tester wrote it, or null. */
-  function resultOf(dir) {
-    try { const r = JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8')); return r && typeof r === 'object' ? r : null; } catch { return null; }
-  }
-  const filesIn = (dir, ext) => { try { return fs.readdirSync(dir).filter((f) => f.endsWith(ext)).sort(); } catch { return []; } };
 
   /** The scenarios the Run button is playing now: id -> when it started. */
   const playingNow = new Map();
+  // the runs store, open once; a shared one is asked every minute for the runs others left, and says once when it cannot be
+  const runsStore = has.features ? createRunsStore(config, { root: verdictRoot(featuresDir), featuresDir }) : null;
+  let told = '';
+  const learn = () => runsStore?.refresh().then((n) => { told = ''; if (n) { projectAt = 0; runsAt = 0; } }, (e) => { if (told !== e.message) console.error(`${NAME}: the shared runs were not read (${e.message}): showing the ones here`); told = e.message; });
+  if (runsStore?.push) { learn(); setInterval(learn, 60000).unref(); }
+  // the project as it is now, read again at most every second and a half
+  let projectAt = 0, projectKept = null;
+  const projectNow = (fresh = false) => {
+    if (fresh || !projectKept || Date.now() - projectAt > 1500) { projectKept = readProject(featuresDir, { config, store: runsStore }); projectAt = Date.now(); }
+    return projectKept;
+  };
+  /** A run by its key, as the store has it now. */
+  let runsAt = 0, runsKept = new Map();
+  const runOf = (key) => {
+    if (Date.now() - runsAt > 1500 || !runsKept.has(key)) { runsKept = new Map(projectNow().store.list().map((r) => [r.key, r])); runsAt = Date.now(); }
+    const run = runsKept.get(key ?? '');
+    if (!run) throw new HttpError(404, 'No such run');
+    return run;
+  };
+  const picturesDir = () => path.join(path.dirname(featureNotesFile), 'note-pictures');
+  /** The picture a note was written on, from the address the page showed it at: a step's frame or a frame of the film. */
+  function frameBytes(address) {
+    let u; try { u = new URL(address, 'http://127.0.0.1'); } catch { return null; }
+    const parts = u.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    try {
+      if (parts[0] === 'runs' && parts.length === 4 && parts[2] === 'steps' && /^[\w.-]+\.png$/.test(parts[3])) return { ext: '.png', bytes: fs.readFileSync(path.join(runOf(parts[1]).dir, 'steps', parts[3])) };   // shown already, so it is here
+      if (u.pathname === '/api/features/trace/file') {
+        const person = u.searchParams.get('person') ?? '', entry = u.searchParams.get('entry') ?? '';
+        if (!/^[\w.-]+$/.test(person)) return null;
+        const bytes = traceEntry(path.join(runOf(u.searchParams.get('run')).dir, 'trace', `${person}.zip`), entry);
+        return bytes ? { ext: entry.endsWith('.png') ? '.png' : '.jpeg', bytes } : null;
+      }
+    } catch { /* no picture: the note stands without one */ }
+    return null;
+  }
+  const pictureOf = (id) => ['.png', '.jpeg'].map((e) => path.join(picturesDir(), id + e)).find((f) => fs.existsSync(f)) ?? null;
 
   /**
    * The features (view features):
-   *   GET  /api/features        the folder, its feature files, every scenario with its steps and what its tester left
-   *   POST /api/features/play   { id, headed? }: a tester plays the scenario, as `verdict artifacts features <scenario>` in its folder;
-   *                             with headed, `--headed`: its browser in a window on this screen
+   *   GET  /api/features             the feature files, every scenario with its steps, its state (new, changed,
+   *                                  played) and its run; the report of the tester's last sync
+   *   GET  /api/features/file?file=  a feature file's lines
+   *   POST /api/features/play        { id, headed? }: the tester plays the scenario (VERDICT_TESTER, run in its folder)
+   *   GET  /api/features/calls?run=  what its tester asked the browsers to do
+   *   GET  /api/features/trace?run=&person=   a person's trace; /trace/file?…&entry= one file of it
+   *   GET  /api/features/notes/export?state=  the notes as a brief for whoever fixes them
+   *   GET  /api/features/notes/picture?id=    the picture a note was written on
    */
   async function featuresApi(req, res, parts, only) {
+    const q = new URL(req.url, 'http://127.0.0.1').searchParams;
     if (parts.length === 1 && parts[0] === 'play') {
       only('POST');
       const { id, headed } = await json(req);
-      const s = scenariosNow().find((x) => x.id === id);
+      if (!config.tester) throw new HttpError(409, 'No tester is set: VERDICT_TESTER in .env is the command that plays a scenario');
+      const s = projectNow().scenarios.find((x) => x.id === id);
       if (!s) throw new HttpError(404, 'No such scenario');
       if (playingNow.has(id)) throw new HttpError(409, 'It is playing already');
       const play = playOf(s, featuresDir);
-      // The tester's progress goes to the terminal the viewer runs in.
-      const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), 'artifacts', 'features', play.id, ...(headed ? ['--headed'] : [])], { cwd: path.join(featuresDir, play.dir), stdio: 'inherit' });
+      // the tester's own command, the scenario added to it; what it says goes to the terminal the viewer runs in
+      const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+      const child = spawn('/bin/sh', ['-c', `${config.tester} ${quote(play.id)}${headed ? ' --headed' : ''}`], { cwd: path.join(featuresDir, play.dir), stdio: 'inherit' });
       playingNow.set(id, new Date().toISOString());
-      const done = () => playingNow.delete(id);
+      const done = () => { playingNow.delete(id); projectAt = 0; runsAt = 0; };
       child.on('exit', done);
       child.on('error', done);
       return send(res, 202, { playing: playingNow.get(id) });
     }
     if (parts.length === 0) {
       only('GET');
-      scenariosAt = 0;
-      const scenarios = scenariosNow().map((s) => {
-        const r = resultOf(s.dir);
+      const p = projectNow(true);
+      const scenarios = p.scenarios.map((s) => {
+        const r = s.run?.result ?? null;
         let n = 0;
         const step = (st, background) => ({ n: ++n, text: st.text + (st.extra ? '\n' + st.extra.trimEnd() : ''), kind: st.kind, background });
         return {
-          id: s.id, feature: s.feature, file: s.file, name: s.name, tags: s.tags, rule: s.rule,
+          id: s.id, feature: s.feature, file: s.file, name: s.name, line: s.line, tags: s.tags, rule: s.rule, checksum: s.checksum,
           steps: [...s.background.map((st) => step(st, true)), ...s.steps.map((st) => step(st, false))],
-          playing: playingNow.get(s.id) ?? null, status: statusOf(s, r, featuresDir), play: playOf(s, featuresDir),
+          playing: playingNow.get(s.id) ?? null, status: s.status, play: playOf(s, featuresDir),
           result: r && {
-            verdict: r.verdict ?? null, summary: r.summary ?? '', started: r.started ?? null, finished: r.finished ?? null,
-            steps: Array.isArray(r.steps) ? r.steps : [], traceFiles: filesIn(path.join(s.dir, 'trace'), '.zip'),
-            videoFiles: filesIn(path.join(s.dir, 'video'), '.webm'),
-            taken: fs.statSync(path.join(s.dir, 'result.json')).mtime.toISOString(),
+            key: s.run.key, verdict: r.verdict ?? null, summary: r.summary ?? '', started: r.started ?? null, finished: r.finished ?? null,
+            steps: Array.isArray(r.steps) ? r.steps : [], traceFiles: p.store.files(s.run, 'trace', '.zip'),
+            videoFiles: p.store.files(s.run, 'video', '.webm'), taken: s.run.taken, env: r.env ?? null,
           },
         };
       });
       return send(res, 200, {
         name: NAME, run: folder.run, facts: folder.facts, dir: featuresDir, within: folder.runDir ? path.relative(folder.runDir, featuresDir) : '',
-        url: readSettings(featuresDir).url, files: featureFiles(featuresDir), scenarios,
-        orphans: orphansOf(featuresDir, scenariosNow(), featureFiles(featuresDir)),
+        url: readSettings(featuresDir).url, files: p.files, scenarios, orphans: p.orphans,
+        runs: { store: p.store.kind, where: p.store.where }, tester: !!config.tester, sync: p.sync,
       });
     }
-    // /api/features/calls?scenario=: what its tester asked the browsers to do, step by step, with the times
+    if (parts.length === 1 && parts[0] === 'file') {
+      only('GET');
+      const file = q.get('file') ?? '';
+      if (!projectNow().files.includes(file)) throw new HttpError(404, 'No such feature file');
+      return send(res, 200, { file, lines: fs.readFileSync(path.join(featuresDir, file), 'utf8').replace(/\n$/, '').split('\n') });
+    }
+    if (parts.length === 2 && parts[0] === 'notes' && parts[1] === 'export') {
+      only('GET');
+      const state = q.get('state') || 'accepted';
+      return send(res, 200, { text: exportNotes(await stores.features.list(), projectNow(), { state, pictureOf }) });
+    }
+    if (parts.length === 2 && parts[0] === 'notes' && parts[1] === 'picture') {
+      only('GET');
+      const id = q.get('id') ?? '';
+      const file = /^[\w-]+$/.test(id) ? pictureOf(id) : null;
+      if (!file) throw new HttpError(404, 'This note has no picture');
+      return sendFile(req, res, file, TYPES[path.extname(file)] ?? 'image/jpeg', 'private, max-age=86400');
+    }
+    // /api/features/calls?run=: what its tester asked the browsers to do, step by step, with the times
     if (parts[0] === 'calls' && parts.length === 1) {
       only('GET');
-      const s = scenariosNow().find((x) => x.id === new URL(req.url, 'http://127.0.0.1').searchParams.get('scenario'));
-      if (!s) throw new HttpError(404, 'No such scenario');
-      return send(res, 200, callsModel(path.join(s.dir, 'agent.log')));
+      return send(res, 200, callsModel(await runsStore.fetch(runOf(q.get('run')), 'agent.log')));
     }
-    // /api/features/trace?scenario=&person=: a person's trace as the player shows it (steps, actions, film,
+    // /api/features/trace?run=&person=: a person's trace as the player shows it (steps, actions, film,
     // requests, console); /api/features/trace/file?…&entry=: one file of it (a film frame)
     if (parts[0] === 'trace' && parts.length <= 2) {
       only('GET');
-      const q = new URL(req.url, 'http://127.0.0.1').searchParams;
-      const s = scenariosNow().find((x) => x.id === q.get('scenario'));
       const person = q.get('person') ?? '';
-      if (!s || !/^[\w.-]+$/.test(person)) throw new HttpError(404, 'Not found');
-      const zip = path.join(s.dir, 'trace', `${person}.zip`);
+      if (!/^[\w.-]+$/.test(person)) throw new HttpError(404, 'Not found');
+      const zip = await runsStore.fetch(runOf(q.get('run')), `trace/${person}.zip`);
       if (!fs.existsSync(zip)) throw new HttpError(404, 'No such trace');
       if (parts.length === 1) return send(res, 200, traceModel(zip));
       if (parts[1] !== 'file') throw new HttpError(404, 'Not found');
@@ -354,14 +412,14 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     throw new HttpError(404, 'Not found');
   }
 
-  /** The evidence of a scenario: /files/<scenario id>/(steps/<n>.png | trace/<person>.zip | video/<person>.webm). */
+  /** The evidence of a run: /runs/<key>/(steps/<n>.png | trace/<person>.zip | video/<person>.webm). */
   async function evidence(parts) {
-    const at = parts.findIndex((p) => ['steps', 'trace', 'video'].includes(p));
-    const id = at > 0 ? parts.slice(0, at).join('/') : '';
-    if (at < 0 || parts.length !== at + 2 || !scenariosNow().some((s) => s.id === id)) throw new HttpError(404, 'Not found');
-    const ext = { steps: '.png', trace: '.zip', video: '.webm' }[parts[at]];
-    if (!parts[at + 1].endsWith(ext)) throw new HttpError(404, 'Not found');
-    return inside(featuresDir, parts);
+    const [key, kind, name] = parts;
+    const ext = { steps: '.png', trace: '.zip', video: '.webm' }[kind];
+    if (parts.length !== 3 || !ext || !name.endsWith(ext) || !/^[\w.-]+$/.test(name)) throw new HttpError(404, 'Not found');
+    const file = await runsStore.fetch(runOf(key), `${kind}/${name}`);
+    if (!fs.existsSync(file)) throw new HttpError(404, 'Not found');
+    return file;
   }
 
   /** The file of a picture's address: /files/<id>/actual/[window/]<state>.png, /files/<id>/baseline/<state>.png. */
@@ -388,8 +446,8 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     if (parts[0] === 'api') return api(req, res, parts.slice(1));
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
 
-    // /files/: a scenario's evidence (…/steps/, …/trace/, …/video/ — at least two segments in) or a picture of the UI
-    if (parts[0] === 'files' && has.features && parts.slice(3).some((p) => ['steps', 'trace', 'video'].includes(p)) && parts.length >= 5) {
+    // /runs/<key>/…: what a run left
+    if (parts[0] === 'runs' && has.features) {
       const file = await evidence(parts.slice(1));
       return sendFile(req, res, file, TYPES[path.extname(file).toLowerCase()], 'no-cache');
     }

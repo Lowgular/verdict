@@ -45,12 +45,22 @@ export function nearestDotEnv(from) {
 
 /** The settings from .env files, unless DOTENV=off (the tests use it, so a real .env never reaches them).
  *  The settings belong to the work, not to the tool: the .env of the folder the command is run in, or the
- *  nearest one above it, so one file at a project's root serves every run in it. The tool's own folder has
- *  none. The process environment wins over the file (readConfig, setting). */
+ *  nearest one above it. Inside a repository, the .env files between that one and the repository's root are
+ *  read too, a nearer one winning, so the file at a project's root serves every folder in it even when a
+ *  folder between has a .env of its own (an agent's keys). Nothing above the repository is merged in. The
+ *  tool's own folder has none. The process environment wins over the files (readConfig, setting). */
 export function dotEnv(env = process.env, cwd = process.cwd()) {
   if (env.DOTENV === 'off') return {};
   const near = nearestDotEnv(cwd);
-  return near ? readDotEnv(near) : {};
+  if (!near) return {};
+  const files = [near];
+  let top = '';
+  for (let dir = path.resolve(cwd); !top && dir !== path.dirname(dir); dir = path.dirname(dir)) if (fs.existsSync(path.join(dir, '.git'))) top = dir;
+  if (top) for (let dir = path.dirname(path.dirname(near)); (dir + path.sep).startsWith(top + path.sep); dir = path.dirname(dir)) {
+    const file = path.join(dir, '.env');
+    if (fs.existsSync(file) && fs.statSync(file).isFile()) files.unshift(file);
+  }
+  return Object.assign({}, ...files.map((file) => readDotEnv(file)));
 }
 
 /** One setting: the environment's, else .env's, else ''. */
@@ -75,5 +85,9 @@ export function readConfig(env = process.env, dotenv = dotEnv(env)) {
     reviewer: get('NOTES_REVIEWER') || DEFAULT_REVIEWER,
     supabaseUrl, supabaseKey,
     notesStore: asked || (supabaseUrl && supabaseKey ? 'supabase' : 'file'),
+    // where the runs are kept (server/runs/): file, in <project>/.verdict/runs or RUNS_DIR; supabase, a bucket too
+    runsStore: get('RUNS_STORE') || 'file', runsDir: get('RUNS_DIR'), runsBucket: get('RUNS_BUCKET'), runsProject: get('RUNS_PROJECT'),
+    // the command that plays a scenario, the scenario's id added to it ("e2e-tester run"): the Run button's
+    tester: get('VERDICT_TESTER'),
   };
 }

@@ -26,7 +26,7 @@ const NAME: Record<Picture, string> = { reference: 'reference', built: 'actual',
         <h2>No screenshot folders here.</h2>
         <p>This folder, <span class="mono">{{ state.folder()?.dir }}</span>, has no sub-folder with an <span class="mono">index.md</span>.</p>
         <p class="soft">A screenshot is a folder named after it, with an <span class="mono">index.md</span> that gives the steps and, under
-          <span class="mono">## States</span>, the pictures to take. Write one, then run <code class="cmd">{{ name() }} artifacts ui --url &lt;the app's address&gt;</code> here.</p>
+          <span class="mono">## States</span>, the pictures to take. Write one, then run <code class="cmd">e2e-tester ui --url &lt;the app's address&gt;</code> here.</p>
       </div></div>
     } @else {
     <div class="uv-main" [style.--left.px]="state.sideOpen() ? 300 : 0" [style.--right.px]="state.notesOpen() ? 340 : 0"
@@ -127,12 +127,12 @@ const NAME: Record<Picture, string> = { reference: 'reference', built: 'actual',
                     <ng-container *ngTemplateOutlet="shot; context: { picture: whole() ? 'window' : 'built', src: src }" />
                   } @else {
                     <div class="none" data-k="none">
-                      @if (!s.pictures) { <p>Not photographed yet. In this folder, run</p><p><code class="cmd">{{ name() }} artifacts ui {{ s.id }}</code></p> }
+                      @if (!s.pictures) { <p>Not photographed yet. In this folder, run</p><p><code class="cmd">e2e-tester ui {{ s.id }}</code></p> }
                       @else if (whole() && t.actual) { <p>There is no whole-window picture of this state.</p> }
                       @else {
                         <p>{{ t.tried ? 'This state could not be photographed.' : 'This state was not photographed.' }}
                           @if (!whole() && t.window) { The whole window is there: the screen button above shows it. }</p>
-                        <p>To take the folder's pictures again: <code class="cmd">{{ name() }} artifacts ui {{ s.id }}</code></p>
+                        <p>To take the folder's pictures again: <code class="cmd">e2e-tester ui {{ s.id }}</code></p>
                       }
                     </div>
                   }

@@ -9,14 +9,16 @@ import { Config } from '../data/model';
 import { NoteFormComponent } from '../ui/note-form.component';
 import { ActivityBarComponent } from '../shell/activity-bar.component';
 import { Views } from '../data/views';
-import { CallsModel, FeatureNote, FeaturesInfo, PlayedStep, Scenario, TraceAction, TraceFrame, TraceModel, TraceStep } from './features-model';
+import { CallsModel, FeatureNote, FeaturesInfo, NoteState, NoteTarget, PlayedStep, Scenario, TraceAction, TraceFrame, TraceModel, TraceStep } from './features-model';
 import { callRows, duration, StepLogComponent } from './step-log.component';
 
-type State = 'pass' | 'fail' | 'blocked' | 'playing' | 'none' | 'not-played';
+type State = 'pass' | 'fail' | 'blocked' | 'playing' | 'none' | 'not-played' | 'changed';
 interface TreeRow {
   kind: 'dir' | 'file' | 'scenario';
   key: string; path: string; label: string; depth: number; open?: boolean; state: State;
   feature?: string; scenario?: Scenario; tally?: { pass: number; all: number; stale: number; title: string };
+  /** What the range did to it (a folder: whether anything under it changed). */
+  git?: 'A' | 'M' | null; dim?: boolean;
 }
 interface Step { n: number; text: string; background: boolean; played: PlayedStep | null }
 /** Where the player is: a step, and inside it (stepped into) an action, by its index. */
@@ -30,17 +32,26 @@ const TIMELINE = 'verdict.features.timeline';
 const EXPLORER = 'verdict.features.explorer';
 const keep = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* not kept */ } };
 const kept = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
-const url = (id: string, file: string) => `/files/${id.split('/').map(encodeURIComponent).join('/')}/${file}`;
+const url = (run: string, file: string) => `/runs/${encodeURIComponent(run)}/${file}`;
+const FILTER = 'verdict.features.filter';
+const LOG_OPEN = 'verdict.features.log';
+const GIT_TITLE: Record<string, string> = { A: 'New: never played', M: 'Out of sync: its steps are not the ones its last run played' };
+const TARGETS: { k: NoteTarget; label: string; title: string }[] = [
+  { k: 'app', label: 'App', title: 'The app does the wrong thing: the code is to change' },
+  { k: 'scenario', label: 'Scenario', title: 'The feature file says the wrong thing: the scenario is to change' },
+  { k: 'tester', label: 'Tester', title: 'The tester played or judged it wrong: it is to be played again' },
+];
 const MARK_STATE: Record<string, State> = { '✓': 'pass', '✗': 'fail', '○': 'not-played' };
 const PLAY_MS = 2500;
 
 /**
- * The report of a run's features, laid out as an editor: on the left, as VS Code's Testing view, the feature
- * files with their scenarios; in the middle the player of the open scenario — its steps down the side, the
+ * The feature files of a project over a range of commits, laid out as an editor: on top the range; on the left,
+ * as VS Code's Testing view, every feature file with its scenarios, what the range changed marked as git marks
+ * it, and under them what was merged; a changed file opens as a diff; in the middle the player of the open scenario — its steps down the side, the
  * picture of the one you are on as large as it fits, ◀ ▶ from step to step, and a step's chevron to unfold and walk its
  * actions one by one, as in a debugger; the film (timeline), the requests and the console folded until asked
  * for; on the right the notes, each pinned to a step, an action, or a point of the picture. It shows what
- * `artifacts features` left and plays nothing itself. The address is the scenario, ?person=&step=&action= the spot.
+ * a tester left and plays nothing itself. The address is the scenario, ?person=&step=&action= the spot.
  */
 @Component({
   selector: 'rv-features',
@@ -75,51 +86,98 @@ const PLAY_MS = 2500;
                   <span class="ci ci-circle-large-outline fv-none"></span>{{ totals().none }}
                 </span>
               </div>
+              <div class="fl-bar" data-k="filters">
+                <button type="button" [class]="'rg-chip' + (filter() === 'play' ? ' on' : '')" data-filter="play" title="New scenarios, changed ones, and the ones a sync asked to play again" (click)="setFilter('play')"><span class="ci ci-sync"></span> To play {{ counts().play }}</button>
+                <button type="button" [class]="'rg-chip' + (filter() === 'today' ? ' on' : '')" data-filter="today" title="Scenarios whose run is of the last 24 hours: what there is to look at" (click)="setFilter('today')">Played today {{ counts().today }}</button>
+                <button type="button" [class]="'rg-chip' + (filter() === 'notes' ? ' on' : '')" data-filter="notes" title="Scenarios with notes that are not closed or rejected" (click)="setFilter('notes')"><span class="ci ci-comment"></span> {{ counts().notes }}</button>
+              </div>
               <div class="ex-list fv-tree">
                 @for (r of tree(); track r.key) {
                   @if (r.kind === 'scenario') {
-                    <div [class]="'ex-row fv-tc' + (r.scenario!.id === scenario()?.id ? ' on' : '')" [style.padding-left.px]="6 + r.depth * 8"
-                         [attr.title]="r.scenario!.name + (r.scenario!.result ? '\n\n' + (r.scenario!.result!.verdict ?? '') + ' — ' + r.scenario!.result!.summary : '\n\nnot played yet')"
+                    <div [class]="'ex-row fv-tc' + (r.scenario!.id === scenario()?.id && !diffFile() ? ' on' : '') + ''" [style.padding-left.px]="6 + r.depth * 8"
+                         [attr.title]="r.scenario!.name + (r.scenario!.status.state === 'changed' ? '\n\nOut of sync: its steps changed since its last run' : r.scenario!.result ? '\n\n' + (r.scenario!.result!.verdict ?? '') + ' — ' + r.scenario!.result!.summary : '\n\nNew: not played yet')"
                          [attr.data-id]="r.scenario!.id" (click)="go(r.scenario!.id)">
                       <span class="ex-twist"></span>
                       <ng-container *ngTemplateOutlet="state; context: { $implicit: r.state }" />
                       <span class="ex-name">{{ r.label }}</span>
-                      @if (r.scenario!.status.state === 'stale') { <span class="ci ci-sync fv-stale" [title]="'Out of date: ' + r.scenario!.status.reasons.join('; ')"></span> }
-                      @if (r.scenario!.result; as res) { <span class="fv-tally" [title]="passed(r.scenario!) + ' of ' + res.steps.length + ' steps passed'">{{ passed(r.scenario!) }}/{{ res.steps.length }}</span> }
+                      @if (r.scenario!.status.replay) { <span class="ci ci-debug-restart fv-stale" title="A sync asked for it to be played again: its code changed"></span> }
                       @if (scenarioCounts().get(r.scenario!.id); as k) { <span class="ex-notes" [title]="k + (k === 1 ? ' note' : ' notes')"><span class="ci ci-comment"></span>{{ k }}</span> }
+                      @if (validResult(r.scenario!); as res) { <span class="fv-tally" [title]="passed(r.scenario!) + ' of ' + res.steps.length + ' steps passed'">{{ passed(r.scenario!) }}/{{ res.steps.length }}</span> }
                     </div>
                   } @else {
-                    <div [class]="'ex-row ' + r.kind + (r.kind === 'file' && r.feature === feature() ? ' fv-here' : '')" [style.padding-left.px]="6 + r.depth * 8"
+                    <div [class]="'ex-row ' + r.kind + (r.kind === 'file' && r.feature === feature() ? ' fv-here' : '') + (r.kind === 'file' && diffFile() === r.path ? ' on' : '')" [style.padding-left.px]="6 + r.depth * 8"
                          [attr.title]="r.path" [attr.data-path]="r.path" (click)="toggle(r.path)">
                       <span class="ci ex-twist" [class.ci-chevron-down]="r.open" [class.ci-chevron-right]="!r.open"></span>
-                      <ng-container *ngTemplateOutlet="state; context: { $implicit: r.state }" />
                       <span class="ex-name">{{ r.label }}</span>
-                      @if (r.tally?.stale; as k) { <span class="fv-stale-n" [title]="k + ' out of date: play again'"><span class="ci ci-sync"></span>{{ k }}</span> }
+                      @if (r.tally?.stale; as k) { <span class="fv-stale-n" [title]="k + ' to play: no run of their steps as they are, or asked to be played again'"><span class="ci ci-sync"></span>{{ k }}</span> }
+                      @if (r.kind === 'file') { <button type="button" class="ib fv-diff" [attr.data-diff]="r.path" title="Open the file whole" (click)="$event.stopPropagation(); openDiff(r.path)"><span class="ci ci-file-code"></span></button> }
                       @if (r.tally; as t) { <span class="fv-tally" [title]="t.title">{{ t.pass }}/{{ t.all }}</span> }
+
                     </div>
                   }
                 }
-                @if (info()!.orphans.length) {
-                  <div class="ex-row dir fv-orphans-head" title="Results whose scenario is gone: removed, or renamed"><span class="ci ci-warning fv-stale"></span><span class="ex-name">Results without a scenario</span><span class="fv-tally">{{ info()!.orphans.length }}</span></div>
-                  @for (o of info()!.orphans; track o.id) {
-                    <div class="ex-row fv-tc fv-orphan" [style.padding-left.px]="22" [title]="o.id + '\n\nNo scenario has this result any more (removed, or renamed). Delete its folder:\nrm -r ' + o.id">
-                      <span class="ex-name">{{ o.scenario || o.id.split('/').at(-1) }}</span><span class="fv-tally">{{ o.verdict ?? '' }}</span>
-                    </div>
+                @if (!tree().length) { <p class="cn-empty">{{ filter() ? 'No scenario ' + (filter() === 'play' ? 'is to play' : filter() === 'today' ? 'was played in the last 24 hours' : 'has an open note') + '.' : 'No feature files.' }}</p> }
+                @if (info()!.orphans.length && !filter()) {
+                  <div class="ex-row dir fv-orphans-head" (click)="orphansOpen.set(!orphansOpen())" title="Runs of scenarios that are gone or were rewritten: an earlier commit still shows them">
+                    <span class="ci ex-twist" [class.ci-chevron-down]="orphansOpen()" [class.ci-chevron-right]="!orphansOpen()"></span><span class="ex-name soft">Earlier runs, of scenarios gone since</span><span class="fv-tally">{{ info()!.orphans.length }}</span></div>
+                  @if (orphansOpen()) {
+                    @for (o of info()!.orphans; track o.key) {
+                      <div class="ex-row fv-tc fv-orphan" [style.padding-left.px]="22" [title]="o.id + '\n\nNo scenario has these steps any more. Its run is kept as ' + o.key + '.'">
+                        <span class="ex-name">{{ o.scenario || o.id.split('/').at(-1) }}</span><span class="fv-tally">{{ o.verdict ?? '' }}</span>
+                      </div>
+                    }
                   }
                 }
               </div>
+              @if (info()!.sync; as sy) {
+                <div class="lg" [class.open]="logOpen()" data-k="sync">
+                  <div class="sb-title lg-title" (click)="toggleLog()" [title]="'What the tester last synced' + (sy.at ? ', ' + day(sy.at) : '')">
+                    <span class="ci" [class.ci-chevron-down]="logOpen()" [class.ci-chevron-right]="!logOpen()"></span>
+                    <span>Last sync</span><span class="sp"></span>
+                    <span class="lg-tickets">{{ day(sy.at) }}</span>
+                  </div>
+                  @if (logOpen()) {
+                    <div class="lg-list">
+                      @if (sy.summary) { <p class="lg-sum">{{ sy.summary }}</p> }
+                      @if (sy.changes?.length) {
+                        <div class="lg-h">What it did to the scenarios</div>
+                        @for (c of sy.changes; track $index) {
+                          <div class="lg-row" [attr.data-change]="c.scenario" [title]="c.why" (click)="goNamed(c.file, c.scenario)">
+                            <div class="lg-head"><span [class]="'fs-badge git-' + (c.action === 'add' ? 'A' : c.action === 'remove' ? 'D' : 'M')">{{ c.action === 'add' ? 'added' : c.action === 'remove' ? 'removed' : 'rewritten' }}</span><span class="lg-subject">{{ c.scenario }}</span></div>
+                            <div class="lg-why">{{ c.why }}</div>
+                          </div>
+                        }
+                      }
+                      @if (sy.replay?.length) {
+                        <div class="lg-h">To play again: the steps hold, the code changed</div>
+                        @for (id of sy.replay; track id) { <div class="lg-row" (click)="go(id)"><div class="lg-head"><span class="ci ci-debug-restart"></span><span class="lg-subject">{{ nameOf(id) }}</span></div></div> }
+                      }
+                      @if (sy.merged?.length) {
+                        <div class="lg-h">What was merged{{ sy.from ? ' since ' + short(sy.from) : '' }}</div>
+                        @for (c of sy.merged; track c.short) {
+                          <div class="lg-row plain" [title]="c.short + ' ' + c.subject">
+                            <div class="lg-head"><span class="ci" [class.ci-git-merge]="c.merge" [class.ci-git-commit]="!c.merge"></span><span class="lg-subject">{{ c.subject }}</span></div>
+                            <div class="lg-meta">@for (t of c.tickets; track t) { <span class="lg-ticket">{{ t }}</span> } <span class="mono soft">{{ c.short }}</span></div>
+                          </div>
+                        }
+                      }
+                    </div>
+                  }
+                </div>
+              }
             </aside>
             <div class="vsc-sash" (pointerdown)="drag($event, 'left')"></div>
           } @else { <span></span><span></span> }
 
           <ng-template #state let-st>
-            <span class="fv-state" [title]="st">
+            <span class="fv-state" [title]="st === 'changed' ? 'out of sync' : st === 'none' ? 'new' : st">
               @switch (st) {
                 @case ('playing') { <span class="ci ci-loading fv-spin"></span> }
                 @case ('pass') { <span class="ci ci-pass-filled fv-pass"></span> }
                 @case ('fail') { <span class="ci ci-error fv-fail"></span> }
                 @case ('blocked') { <span class="ci ci-circle-slash fv-blocked"></span> }
                 @case ('not-played') { <span class="ci ci-circle-slash fv-none"></span> }
+                @case ('changed') { <span class="ci ci-sync fv-stale"></span> }
                 @default { <span class="ci ci-circle-large-outline fv-none"></span> }
               }
             </span>
@@ -127,7 +185,44 @@ const PLAY_MS = 2500;
 
           <main class="fv-main">
             <section class="fv-detail">
-              @if (scenario(); as s) {
+              @if (diffFile(); as df) {
+                <!-- a feature file, whole: each scenario with its state and its run's verdict -->
+                <div class="vsc-tabs pv-bar">
+                  <span class="df-name"><span class="ci ci-file-code"></span> {{ df }}</span>
+                  <span class="sp"></span>
+                  <button type="button" class="ib" data-a="close-diff" title="Close the file (Esc)" (click)="closeDiff()"><span class="ci ci-close"></span></button>
+                </div>
+                @if (fileLines(); as lines) {
+                  <div class="fs-sum" data-k="file-sum">
+                    @let fs = fileSum();
+                    <span>{{ fs.all }} {{ fs.all === 1 ? 'scenario' : 'scenarios' }}</span>
+                    @if (fs.added) { <span class="fs-badge git-A">{{ fs.added }} new</span> }
+                    @if (fs.changed) { <span class="fs-badge git-M">{{ fs.changed }} out of sync</span> }
+                    @if (fs.play) { <span class="fs-badge play" title="New, changed, or asked to be played again"><span class="ci ci-sync"></span> {{ fs.play }} to play</span> }
+                    @else { <span class="fs-badge ok"><span class="ci ci-check"></span> every scenario has a run of its steps</span> }
+                  </div>
+                  <div class="df fs" data-k="file-now">
+                    @for (l of lines; track $index) {
+                      <div [class]="'df-line' + (l.head ? ' head' : '') + (l.scenario ? ' sc' : '')" [attr.data-line]="l.b"
+                           [attr.data-scenario]="l.scenario?.id" [title]="l.scenario ? 'Open this scenario and its run' : ''" (click)="l.scenario && go(l.scenario.id)">
+                        <span class="df-no">{{ l.b }}</span><span class="fs-bar"></span><span class="df-text">{{ l.text }}</span>
+                        @if (l.scenario; as sc) {
+                          <span class="fs-marks">
+                            @if (sc.status.state === 'new') { <span class="fs-badge git-A" [title]="gitTitle('A')">new</span> }
+                            @if (sc.status.state === 'changed') { <span class="fs-badge git-M" [title]="gitTitle('M')">out of sync</span> }
+                            @if (toPlay(sc)) {
+                              <span class="fs-badge play" [title]="sc.status.replay ? 'A sync asked for it to be played again' : sc.result ? 'Its steps changed since its last run' : 'Never played'"><span class="ci ci-sync"></span> to play</span>
+                            } @else if (sc.result) {
+                              <span [class]="'fs-badge v-' + (sc.result.verdict ?? 'none')">{{ sc.result.verdict ?? '—' }} {{ passed(sc) }}/{{ sc.result.steps.length }}</span>
+                            }
+                            @if (scenarioCounts().get(sc.id); as k) { <span class="ex-notes"><span class="ci ci-comment"></span>{{ k }}</span> }
+                          </span>
+                        }
+                      </div>
+                    }
+                  </div>
+                } @else { <p class="cn-empty">Reading the file…</p> }
+              } @else { @if (scenario(); as s) {
                 <!-- the player's bar: ◀ ▶, into and out of a step, play, the film; whose browser -->
                 <div class="vsc-tabs pv-bar">
                   <div class="pv-nav">
@@ -152,6 +247,7 @@ const PLAY_MS = 2500;
                       }
                     }
                     @if (runError(); as re) { <span class="fv-run-error" [title]="re">Run could not start: {{ re }}</span> }
+                    @if (info()!.tester) {
                     <span class="fv-run-split">
                       <button type="button" class="fv-run" data-a="run" [disabled]="!!s.playing" [title]="s.playing ? 'Playing since ' + s.playing : 'A tester plays this scenario in a browser and leaves the evidence here'" (click)="run(s)">
                         <span class="ci" [class.ci-play]="!s.playing" [class.ci-loading]="!!s.playing" [class.fv-spin]="!!s.playing"></span> {{ s.playing ? 'Playing…' : 'Run' }}
@@ -167,6 +263,7 @@ const PLAY_MS = 2500;
                         </div>
                       }
                     </span>
+                    }
                     <button type="button" class="ib" [class.on]="timelineOpen()" data-a="timeline" [disabled]="!trace()" title="The film of the run, as a strip on top (T)" (click)="toggleTimeline()"><span class="ci ci-history"></span></button>
                     <button type="button" class="ib" title="Copy a link to this spot" data-a="copy-link" (click)="copyLink()"><span class="ci" [class.ci-link]="!copied()" [class.ci-check]="copied()"></span></button>
                     @if (traceZip(); as z) {
@@ -178,7 +275,7 @@ const PLAY_MS = 2500;
                   </div>
                 </div>
 
-                @if (!s.result || (s.status.state === 'stale' && !lastRun())) {
+                @if (!s.result || (s.status.state === 'changed' && !lastRun())) {
                   <!-- not played yet, out of sync, or playing now: its steps as the feature file says them, with no run's marks -->
                   <div class="pv-body">
                     <nav class="pv-steps" data-k="steps">
@@ -213,18 +310,17 @@ const PLAY_MS = 2500;
                         @if (s.playing) {
                           <p><span class="ci ci-loading fv-spin"></span> Playing: a tester is going through the steps. The result shows here when it is done.</p>
                         } @else {
-                          @if (s.result) {
-                            <p><span class="ci ci-sync"></span> <b>Out of sync</b>: its last run no longer says how the app behaves.</p>
-                            @for (why of s.status.reasons; track why) { <p class="soft">· {{ why }}</p> }
-                            @if (s.status.changed.length) {
-                              <details class="pv-stale-files"><summary>{{ s.status.changed.length }} changed {{ s.status.changed.length === 1 ? 'file' : 'files' }}</summary>
-                                @for (f of s.status.changed; track f) { <div class="mono">{{ f }}</div> }
-                              </details>
+                          @if (s.status.state === 'changed') {
+                            <p data-k="out-of-sync"><span class="ci ci-sync fv-stale"></span> <b>Out of sync</b>: its steps changed since its last run.</p>
+                            @if (changedSteps(s); as ch) {
+                              <div class="sd sd-in" data-k="steps-diff">
+                                @for (l of ch; track $index) { <div [class]="'sd-line ' + (l.t === '+' ? 'add' : 'del')"><span class="sd-sign">{{ l.t === '+' ? '+' : '−' }}</span><span>{{ l.text }}</span></div> }
+                              </div>
                             }
                             <p><button type="button" class="fv-run" data-a="last-run" (click)="lastRun.set(true)"><span class="ci ci-history"></span> Show the last run</button></p>
-                            <p>Press <b>Run</b> above, or play it in a terminal:</p>
+                            <p>{{ info()!.tester ? 'Press Run above, or play it in a terminal:' : 'Play it with the tester:' }}</p>
                           } @else {
-                            <p>Not played yet. Press <b>Run</b> above, or play it in a terminal:</p>
+                            <p>New: not played yet. {{ info()!.tester ? 'Press Run above, or play it in a terminal:' : 'Play it with the tester:' }}</p>
                           }
                           <p><code>{{ playCommand(s) }}</code> <button type="button" class="ib" title="Copy the command" (click)="copy(playCommand(s))"><span class="ci" [class.ci-link]="copiedCmd() !== playCommand(s)" [class.ci-check]="copiedCmd() === playCommand(s)"></span></button></p>
                         }
@@ -247,12 +343,22 @@ const PLAY_MS = 2500;
                       <div class="pv-verdict" [class]="'pv-verdict v-' + (s.result.verdict ?? 'none')">
                         <ng-container *ngTemplateOutlet="state; context: { $implicit: s.result.verdict ?? 'none' }" />
                         <b>{{ s.result.verdict ?? '—' }}</b>
-                        @if (s.status.state === 'stale') { <span class="ci ci-sync fv-stale" [title]="'Out of date: ' + s.status.reasons.join('; ')"></span> }
                         <span class="soft">{{ passed(s) }} of {{ s.result.steps.length }} steps passed</span>
                         @if (totalTime(); as t) { <span class="soft" data-k="total" title="The whole run, from the tester's start to its finish">· {{ t }}</span> }
                         <span class="sp"></span>
                         <button type="button" class="ib" data-a="unfold-all" [title]="opened().size ? 'Fold every step' : 'Unfold every step'" (click)="twistAll()"><span class="ci" [class.ci-unfold]="!opened().size" [class.ci-fold]="opened().size"></span></button>
                       </div>
+                      @if (runWords(s); as rw) {
+                        <div [class]="'pv-run ' + rw.kind" data-k="run-state">
+                          <span [class]="'ci ' + rw.icon"></span>
+                          <span>{{ rw.text }}</span>
+                        </div>
+                        @if (changedSteps(s); as ch) {
+                          <div class="sd" data-k="steps-diff">
+                            @for (l of ch; track $index) { <div [class]="'sd-line ' + (l.t === '+' ? 'add' : 'del')"><span class="sd-sign">{{ l.t === '+' ? '+' : '−' }}</span><span>{{ l.text }}</span></div> }
+                          </div>
+                        }
+                      }
                       @if (backgroundCount(); as k) {
                         <div class="pv-step" data-a="background" (click)="backgroundOpen.set(!backgroundOpen())">
                           <div class="pv-step-head">
@@ -262,15 +368,16 @@ const PLAY_MS = 2500;
                         </div>
                       }
                       @for (st of steps(); track st.n) {
-                        <div class="pv-step" [class.on]="st.n === spot()?.step" [attr.data-step]="st.n" (click)="pick(st.n)"
+                        <div class="pv-step" [class.on]="st.n === spot()?.step" [class.failed]="stepState(st) === 'fail'" [class.unplayed]="stepState(st) === 'not-played'" [attr.data-step]="st.n" (click)="pick(st.n)"
                              [style.display]="st.background && !backgroundOpen() && st.n !== spot()?.step ? 'none' : null" [style.padding-left.px]="st.background ? 18 : null">
                           <div class="pv-step-head">
-                            @if (stepLogs().get(st.n)?.rows?.length) {
+                            @if (stepLogs().get(st.n)?.rows?.length || st.played?.note) {
                               <button type="button" class="pv-twist" [attr.data-a]="'twist-' + st.n" [title]="isOpen(st) ? 'Fold (↑)' : 'Unfold what the tester did (↓)'" (click)="$event.stopPropagation(); twist(st)">
                                 <span class="ci" [class.ci-chevron-down]="isOpen(st)" [class.ci-chevron-right]="!isOpen(st)"></span>
                               </button>
                             } @else { <span class="pv-twist"></span> }
-                            <ng-container *ngTemplateOutlet="state; context: { $implicit: stepState(st) }" />
+                            @if (stepState(st) === 'pass' || stepState(st) === 'fail') { <ng-container *ngTemplateOutlet="state; context: { $implicit: stepState(st) }" /> }
+                            @else { <span class="fv-state"></span> }
                             <span class="mono pv-n">{{ pad(st.n) }}</span>
                             <span class="pv-text">
                               @let sp = split(st.text);
@@ -284,12 +391,13 @@ const PLAY_MS = 2500;
                             @if (stepNotes().get(st.n); as k) { <span class="ex-notes" [title]="k + (k === 1 ? ' note' : ' notes')"><span class="ci ci-comment"></span>{{ k }}</span> }
                           </div>
                           @if (stepLogs().get(st.n); as log) {
-                            <fv-step-log [rows]="log.rows" [ms]="log.ms" [open]="isOpen(st)" [current]="inside() && st.n === spot()?.step ? spot()!.action : null"
-                                         (toggled)="twist(st)" (picked)="pickAction(st.n, $event)" />
+                            <fv-step-log [rows]="log.rows" [ms]="log.ms" [open]="isOpen(st)" [current]="null"
+                                         (toggled)="twist(st)">
+                              @if (st.played?.note; as tn) { <p class="pv-note">{{ tn }}</p> }
+                            </fv-step-log>
                           }
                           @if (st.n === spot()?.step) {
                             @if (people().length > 1 && ownerOf(st)) { <div class="pv-who soft">in {{ ownerOf(st) }}'s browser</div> }
-                            @if (st.played?.note; as tn) { <p class="pv-note">{{ tn }}</p> }
                           }
                         </div>
                       }
@@ -360,7 +468,7 @@ const PLAY_MS = 2500;
                 }
               } @else {
                 <div class="fv-empty"><p>Choose a scenario.</p></div>
-              }
+              } }
             </section>
           </main>
 
@@ -368,9 +476,10 @@ const PLAY_MS = 2500;
             <div class="vsc-sash" (pointerdown)="drag($event, 'right')"></div>
             <aside class="vsc-side vsc-notes">
               <div class="sb-title"><span>Notes</span><span class="sb-count">{{ scenarioNotes().length }}</span><span class="sp"></span>
-                @if (scenario() && canEdit()) {
-                  <button type="button" class="ib" title="A note on this step (or action), without a pin" data-a="note-here" (click)="compose()"><span class="ci ci-add"></span></button>
-                }
+                <button type="button" class="ib" data-a="export" [disabled]="!noteCounts().accepted && !noteCounts().open"
+                        [title]="noteCounts().accepted ? 'Copy the ' + noteCounts().accepted + ' accepted notes of every scenario as a brief for whoever fixes them' : 'Copy the ' + noteCounts().open + ' open notes as a brief (none is accepted yet)'" (click)="exportNotes()">
+                  <span class="ci" [class.ci-export]="!exported()" [class.ci-check]="exported()"></span>
+                </button>
               </div>
               @if (notesError(); as e) { <p class="vsc-error">{{ e }}</p> }
               <div class="cn-list">
@@ -387,6 +496,9 @@ const PLAY_MS = 2500;
                     @if (currentAction(); as a) { <div class="fv-action"><span class="ci ci-list-ordered"></span> {{ (spot()?.action ?? 0) + 1 }}. {{ a.title }}</div> }
                     @if (drawer() !== 'none') { <div class="fv-action"><span class="ci ci-list-ordered"></span> with {{ drawer() === 'network' ? 'Network' : 'Console' }} open{{ wholeRun() ? ' (whole run)' : '' }}</div> }
                     <p class="soft fv-hint">@if (draft()) { Pinned where you clicked; click the picture again to move it. } @else { Click the picture to pin it to a point. }</p>
+                    <div class="nt-row" data-k="new-target"><span class="soft">What is wrong:</span>
+                      @for (t of targets; track t.k) { <button type="button" [class]="'nt-chip' + (newTarget() === t.k ? ' on' : '')" [attr.data-target]="t.k" [title]="t.title" (click)="pickNewTarget(t.k)">{{ t.label }}</button> }
+                    </div>
                     <rv-note-form (save)="add($event)" (cancel)="cancelNote()" />
                   </div>
                 }
@@ -411,10 +523,40 @@ const PLAY_MS = 2500;
                     } @else {
                       <p class="cn-text">{{ n.note }}</p>
                     }
+                    @if (n.picture && (noteState(n) === 'verify' || noteStale(n))) {
+                      <a class="nt-pic" [href]="'/api/features/notes/picture?id=' + n.id" target="_blank" rel="noopener" (click)="$event.stopPropagation()" title="The picture this note was written on">
+                        <img [src]="'/api/features/notes/picture?id=' + n.id" alt="" loading="lazy" /><span class="soft">as it was when written</span></a>
+                    }
+                    <div class="nt-row" (click)="$event.stopPropagation()">
+                      @for (t of targets; track t.k) {
+                        <button type="button" [class]="'nt-chip' + (n.target === t.k ? ' on' : '')" [disabled]="!mine(n)" [attr.data-target]="t.k" [title]="t.title" (click)="setTarget(n, t.k)">{{ t.label }}</button>
+                      }
+                      <span class="sp"></span>
+                      <span [class]="'nt-state s-' + noteState(n)" [attr.data-state]="noteState(n)" [title]="stateTitle(n)">{{ noteState(n) === 'verify' ? 'to verify' : noteState(n) }}</span>
+                    </div>
+                    @if (mine(n)) {
+                      <div class="nt-row nt-acts" (click)="$event.stopPropagation()">
+                        @switch (noteState(n)) {
+                          @case ('open') {
+                            <button type="button" class="nt-act go" data-a="accept" title="To be fixed: it goes into the brief" (click)="setState(n, 'accepted')"><span class="ci ci-check"></span> Accept</button>
+                            <button type="button" class="nt-act" data-a="reject" title="Not to be fixed" (click)="setState(n, 'rejected')"><span class="ci ci-close"></span> Reject</button>
+                          }
+                          @case ('accepted') {
+                            <button type="button" class="nt-act" data-a="reopen" (click)="setState(n, 'open')">Reopen</button>
+                            <button type="button" class="nt-act" data-a="close" title="Fixed, and seen to be" (click)="setState(n, 'closed')">Close</button>
+                          }
+                          @case ('verify') {
+                            <button type="button" class="nt-act go" data-a="close" title="The new run shows it fixed" (click)="setState(n, 'closed')"><span class="ci ci-check"></span> Fixed: close</button>
+                            <button type="button" class="nt-act" data-a="still" title="The new run shows it still: it stays accepted, from now" (click)="setState(n, 'accepted')">Still there</button>
+                          }
+                          @default { <button type="button" class="nt-act" data-a="reopen" (click)="setState(n, 'open')">Reopen</button> }
+                        }
+                      </div>
+                    }
                   </div>
                 } @empty {
                   @if (!composing()) {
-                    <p class="cn-empty">No notes on this scenario yet. Click the picture to pin one to that point of the step (or action) you are on; clicking a note brings you back there.</p>
+                    <p class="cn-empty">No notes on this scenario yet. Click a step's picture to pin one to that point; clicking a note brings you back there.</p>
                   }
                 }
               </div>
@@ -425,11 +567,12 @@ const PLAY_MS = 2500;
           <span class="vsc-si" [title]="info()!.dir"><span class="ci ci-beaker"></span> {{ info()!.files.length }} feature files · {{ info()!.scenarios.length }} scenarios</span>
           <span class="vsc-si"><span class="ci ci-pass-filled"></span> {{ totals().pass }}</span>
           <span class="vsc-si"><span class="ci ci-error"></span> {{ totals().fail }}</span>
-          <span class="vsc-si" title="not played yet"><span class="ci ci-circle-large-outline"></span> {{ totals().none }}</span>
+          <span class="vsc-si" title="to play: no run of their steps as they are, or asked to be played again"><span class="ci ci-circle-large-outline"></span> {{ totals().none }}</span>
           <span class="sp"></span>
           <span class="vsc-si soft" title="keys">← → step · ↓ unfold · ↑ fold · Space play · T film</span>
           @if (info()!.url) { <span class="vsc-si" title="where the scenarios are played">{{ info()!.url }}</span> }
-          <span class="vsc-si" title="notes on this run's scenarios"><span class="ci ci-comment"></span> {{ notes().length }}</span>
+          <span class="vsc-si" data-k="note-counts" [title]="'Notes on the scenarios: ' + noteCounts().open + ' open, ' + noteCounts().accepted + ' accepted, ' + noteCounts().verify + ' to verify, ' + noteCounts().done + ' closed or rejected'"><span class="ci ci-comment"></span> {{ noteCounts().open }} open · {{ noteCounts().accepted }} accepted · {{ noteCounts().verify }} to verify</span>
+          <span class="vsc-si" [title]="'Where the runs are kept (' + info()!.runs.store + ')'"><span class="ci ci-archive"></span> {{ info()!.runs.where }}</span>
           @if (config(); as c) {
             <span class="vsc-si"><span class="ci ci-account"></span> {{ c.reviewer }}</span>
             <span class="vsc-si"><span class="ci ci-database"></span> {{ c.notes === 'supabase' ? 'Supabase' : (c.notesFile || 'notes.json') }}</span>
@@ -452,13 +595,81 @@ export class FeaturesPage implements OnDestroy {
   protected readonly runError = signal<string | null>(null);
   protected readonly theme = signal<'dark' | 'light'>(kept(THEME) === 'light' ? 'light' : 'dark');
   /** The scenarios' tree: folded by default, the player takes the room; the activity bar opens it. */
-  protected readonly explorerOpen = signal(kept(EXPLORER) === 'yes');
+  protected readonly explorerOpen = signal(kept(EXPLORER) !== 'no');
   protected readonly notesOpen = signal(kept(NOTES_OPEN) === 'yes');
   protected readonly timelineOpen = signal(kept(TIMELINE) === 'yes');
   private readonly widths = (() => { try { return JSON.parse(kept(WIDTHS) ?? '{}'); } catch { return {}; } })();
   protected readonly left = signal<number>(this.widths.left ?? 300);
   protected readonly right = signal<number>(this.widths.right ?? 320);
   protected readonly closed = signal<ReadonlySet<string>>(new Set());
+
+  // ---- what is listed, a file whole, the last sync ----
+  /** Only some scenarios listed: the ones to play, the ones played in the last 24 hours, or the ones with open notes. */
+  protected readonly filter = signal<'' | 'play' | 'today' | 'notes'>((kept(FILTER) ?? '') as '' | 'play' | 'today' | 'notes');
+  protected setFilter(f: 'play' | 'today' | 'notes') { const next = this.filter() === f ? '' : f; this.filter.set(next); keep(FILTER, next); }
+  private readonly dayAgo = signal(Date.now() - 86400000);
+  private playedToday = (s: Scenario) => !!s.result && Date.parse(s.result.finished ?? s.result.taken) > this.dayAgo();
+  private readonly openNotes = computed(() => { const m = new Set<string>(); for (const n of this.notes()) { const st = this.noteState(n); if (st !== 'closed' && st !== 'rejected') m.add(n.scenario); } return m; });
+  private listed = (s: Scenario) => { const f = this.filter(); return !f || (f === 'play' ? this.toPlay(s) : f === 'today' ? this.playedToday(s) : this.openNotes().has(s.id)); };
+  protected readonly counts = computed(() => {
+    const all = this.info()?.scenarios ?? [];
+    return { play: all.filter((s) => this.toPlay(s)).length, today: all.filter((s) => this.playedToday(s)).length, notes: all.filter((s) => this.openNotes().has(s.id)).length };
+  });
+  protected readonly logOpen = signal(kept(LOG_OPEN) !== 'no');
+  protected readonly orphansOpen = signal(false);
+  /** The feature file shown whole in place of the player. */
+  protected readonly diffFile = signal<string | null>(new URLSearchParams(location.search).get('file'));
+  private readonly fileText = signal<{ file: string; lines: string[] } | null>(null);
+  private diffLine: number | null = null;
+  protected readonly targets = TARGETS;
+  protected readonly newTarget = signal<NoteTarget | null>(null);
+  protected readonly exported = signal(false);
+  protected short = (sha: string | null | undefined) => (sha ?? '').slice(0, 8);
+  protected gitTitle = (g: string) => GIT_TITLE[g] ?? '';
+  protected day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+  protected toggleLog() { const on = !this.logOpen(); this.logOpen.set(on); keep(LOG_OPEN, on ? 'yes' : 'no'); }
+  protected nameOf = (id: string) => this.info()?.scenarios.find((s) => s.id === id)?.name ?? id;
+  /** A scenario the sync's report names, by its file and its name. */
+  protected goNamed(file: string, name: string) {
+    const s = this.info()?.scenarios.find((x) => x.name === name && (file.endsWith(x.file) || x.file.endsWith(file))) ?? this.info()?.scenarios.find((x) => x.name === name);
+    if (s) this.go(s.id);
+  }
+  protected openDiff(file: string, line: number | null = null) {
+    this.diffLine = line;
+    if (this.diffFile() !== file) this.fileText.set(null);
+    this.diffFile.set(file);
+    void this.loadDiff();
+  }
+  protected closeDiff() { this.diffFile.set(null); this.fileText.set(null); }
+  private async loadDiff() {
+    const file = this.diffFile();
+    if (!file) return;
+    try {
+      const d = await this.api.getFeatureFile(file);
+      if (this.diffFile() !== file) return;
+      this.fileText.set(d);
+      if (this.diffLine !== null) { const line = this.diffLine; this.diffLine = null; setTimeout(() => document.querySelector(`.df-line[data-line="${line}"]`)?.scrollIntoView({ block: 'start' })); }
+    } catch { if (this.diffFile() === file) this.closeDiff(); }
+  }
+  /** The file's lines, numbered; the lines that start a scenario are headings and carry the scenario. */
+  protected readonly fileLines = computed(() => {
+    const f = this.fileText();
+    if (!f) return null;
+    const at = new Map((this.info()?.scenarios ?? []).filter((s) => s.file === f.file).map((s) => [s.line, s]));
+    return f.lines.map((text, i) => ({ text, b: i + 1, head: /^\s*(Feature|Rule|Background|Scenario|Scenario Outline|Example):/.test(text), scenario: at.get(i + 1) ?? null }));
+  });
+  protected readonly fileSum = computed(() => {
+    const here = (this.info()?.scenarios ?? []).filter((s) => s.file === this.diffFile());
+    return { all: here.length, added: here.filter((s) => s.status.state === 'new').length, changed: here.filter((s) => s.status.state === 'changed').length, play: here.filter((s) => this.toPlay(s)).length };
+  });
+  /** The steps that differ between the run shown and the scenario as it is: the ones gone and the new ones. */
+  protected changedSteps = (s: Scenario) => { const d = (s.status.diff ?? []).filter((l) => l.t !== ' '); return d.length ? d : null; };
+  /** What the run shown is a run of, when that is not plainly "these steps, now". */
+  protected runWords = (s: Scenario): { kind: string; icon: string; text: string } | null => {
+    if (s.status.state === 'changed') return { kind: 'warn', icon: 'ci-sync', text: 'Out of sync: this is its last run, of the steps as they were then.' };
+    if (s.status.replay) return { kind: 'warn', icon: 'ci-debug-restart', text: 'A sync asked for this to be played again: its steps hold, the code behind them changed.' };
+    return null;
+  };
 
   // ---- the player ----
   /** Each person's trace of the open scenario, as /api/features/trace gives it. */
@@ -517,7 +728,7 @@ export class FeaturesPage implements OnDestroy {
   });
   protected readonly scenario = computed(() => this.info()?.scenarios.find((s) => s.id === this.path()) ?? null);
   /** Which run is shown: the scenario and when its result was left. */
-  private readonly shownRun = computed(() => { const s = this.scenario(); return s ? `${s.id} ${s.result?.taken ?? ''}` : ''; });
+  private readonly shownRun = computed(() => { const s = this.scenario(); return s ? `${s.id} ${s.result?.key ?? ''} ${s.result?.taken ?? ''}` : ''; });
   protected readonly feature = computed(() => this.scenario()?.feature ?? (this.info()?.scenarios.some((s) => s.feature === this.path()) ? this.path() : null));
 
   /** Folders, feature files and, under each file, its scenarios: as VS Code's Testing view lists tests. A chain
@@ -527,7 +738,10 @@ export class FeaturesPage implements OnDestroy {
     if (!info) return [];
     interface Dir { name: string; path: string; dirs: Map<string, Dir>; files: string[] }
     const root: Dir = { name: '', path: '', dirs: new Map(), files: [] };
+    const listed = info.scenarios.filter((x) => this.listed(x));
+    const filtering = !!this.filter();
     for (const file of info.files) {
+      if (filtering && !listed.some((x) => x.file === file)) continue;
       const parts = file.split('/');
       let at = root;
       for (let i = 0; i < parts.length - 1; i++) {
@@ -552,7 +766,10 @@ export class FeaturesPage implements OnDestroy {
         const scenarios = info.scenarios.filter((s) => s.file === file);
         const open = !closed.has(file);
         rows.push({ kind: 'file', key: 'f:' + file, path: file, label: file.split('/').at(-1)!, depth, open, feature: scenarios[0]?.feature ?? file.slice(0, -'.feature'.length), state: this.stateOfAll(scenarios), tally: this.tallyOf(scenarios) });
-        if (open) for (const s of scenarios) rows.push({ kind: 'scenario', key: 's:' + s.id, path: s.id, label: s.name, depth: depth + 1, state: this.stateOf(s), scenario: s });
+        if (open) for (const s of scenarios) {
+          if (filtering && !this.listed(s)) continue;
+          rows.push({ kind: 'scenario', key: 's:' + s.id, path: s.id, label: s.name, depth: depth + 1, state: this.stateOf(s), scenario: s, git: s.status.state === 'new' ? 'A' : s.status.state === 'changed' ? 'M' : null, dim: s.status.state === 'changed' });
+        }
       }
     };
     walk(root, 0);
@@ -599,7 +816,7 @@ export class FeaturesPage implements OnDestroy {
   protected readonly traceZip = computed(() => {
     const s = this.scenario(), p = this.personOf();
     if (!s?.result || !p || !s.result.traceFiles.includes(`${p}.zip`)) return null;
-    return `/trace/index.html?trace=${encodeURIComponent(location.origin + url(s.id, `trace/${p}.zip`) + `?v=${encodeURIComponent(s.result.taken)}`)}`;
+    return `/trace/index.html?trace=${encodeURIComponent(location.origin + url(s.result.key, `trace/${p}.zip`) + `?v=${encodeURIComponent(s.result.taken)}`)}`;
   });
 
   /** The picture of the spot: a moment of the film when one was picked; an action's frame just after it, with
@@ -616,7 +833,7 @@ export class FeaturesPage implements OnDestroy {
       const box = a.box && v ? { left: (a.box.x / v.width) * 100, top: (a.box.y / v.height) * 100, width: (a.box.width / v.width) * 100, height: (a.box.height / v.height) * 100 } : null;
       if (f) return { src: this.frameUrl(f), box, what: `Just after action ${sp.action! + 1}: ${a.title}` };
     }
-    if (st?.played?.frame) return { src: url(s.id, st.played.frame) + `?v=${encodeURIComponent(s.result?.taken ?? '')}`, box: null, what: `The frame the tester took at step ${this.pad(st.n)}` };
+    if (st?.played?.frame && s.result) return { src: url(s.result.key, st.played.frame) + `?v=${encodeURIComponent(s.result?.taken ?? '')}`, box: null, what: `The frame the tester took at step ${this.pad(st.n)}` };
     const g = this.group();
     if (g && t) { const f = this.frameNear(t, g.end, 'before'); if (f) return { src: this.frameUrl(f), box: null, what: `The film at the end of step ${this.pad(sp.step)}` }; }
     return null;
@@ -626,7 +843,7 @@ export class FeaturesPage implements OnDestroy {
     const sp = this.spot();
     if (!sp || this.seek() !== null) return [];
     const ord = this.inside() && sp.action !== null ? sp.action + 1 : null;
-    return this.scenarioNotes().filter((n) => n.step === sp.step && n.x != null && n.y != null && (n.ordinal ?? null) === ord && (!n.person || n.person === this.personOf())) as (FeatureNote & { x: number; y: number })[];
+    return this.scenarioNotes().filter((n) => n.step === sp.step && n.x != null && n.y != null && (!n.person || n.person === this.personOf())) as (FeatureNote & { x: number; y: number })[];
   });
   protected pinNumber = (n: FeatureNote) => this.scenarioNotes().indexOf(n) + 1;
 
@@ -671,7 +888,7 @@ export class FeaturesPage implements OnDestroy {
     return {
       pass: all.filter((s) => this.validResult(s)?.verdict === 'pass').length,
       fail: all.filter((s) => { const r = this.validResult(s); return r && r.verdict !== 'pass'; }).length,
-      none: all.filter((s) => !this.validResult(s)).length,
+      none: all.filter((s) => this.toPlay(s)).length,
     };
   });
 
@@ -701,6 +918,7 @@ export class FeaturesPage implements OnDestroy {
         this.traces.set({});
         this.calls.set(null);
         this.opened.set(new Set());
+        this.unfoldedFrom.clear();
         this.lastRun.set(false);
         this.seek.set(null);
         this.composing.set(false); this.draft.set(null); this.activeNote.set(null);
@@ -709,8 +927,10 @@ export class FeaturesPage implements OnDestroy {
         const step = Number(q['step']), action = Number(q['action']);
         this.wanted = Number.isInteger(step) && step > 0 ? { person: q['person'] ?? null, step, action: Number.isInteger(action) && action > 0 ? action - 1 : null } : null;
         if (!this.wanted || !this.steps().some((st) => st.n === step)) this.wanted = null;
-        this.inside.set(!!this.wanted && this.wanted.action !== null);
-        this.spot.set(this.wanted ? { step: this.wanted.step, action: this.wanted.action } : s.steps.length ? { step: s.steps[0].n, action: null } : null);
+        if (this.wanted) this.wanted.action = null;   // a step is the smallest place: its actions are listed, not walked
+        this.inside.set(false);
+        const shown = s.result?.steps.find((x) => x.frame)?.n ?? s.steps[0]?.n;
+        this.spot.set(this.wanted ? { step: this.wanted.step, action: this.wanted.action } : s.steps.length ? { step: s.steps.some((x) => x.n === shown) ? shown! : s.steps[0].n, action: null } : null);
         if (this.wanted?.person) this.chosen.set(this.wanted.person);
         void this.loadTraces(s, taken);
       });
@@ -718,9 +938,12 @@ export class FeaturesPage implements OnDestroy {
     // the address follows the spot, so a link to the page is a link to it
     effect(() => {
       const s = this.scenario(), sp = this.spot(), p = this.personOf(), inside = this.inside();
+      this.diffFile();
       if (!s || !sp) return;
       untracked(() => {
         const query: Record<string, string> = { step: String(sp.step) };
+        const df = this.diffFile();
+        if (df) query['file'] = df;
         if (this.people().length > 1 && p) query['person'] = p;
         if (inside && sp.action !== null) query['action'] = String(sp.action + 1);
         const tree = this.router.createUrlTree(this.views.commands('features', ...s.id.split('/')), { queryParams: query });
@@ -757,8 +980,8 @@ export class FeaturesPage implements OnDestroy {
     const people = this.people();
     const got: Record<string, TraceModel> = {};
     const [calls] = await Promise.all([
-      this.api.getCalls(s.id).catch(() => null),
-      ...people.map(async (p) => { try { got[p] = await this.api.getTrace(s.id, p); } catch { /* no trace: the step frames still show */ } }),
+      s.result ? this.api.getCalls(s.result.key).catch(() => null) : null,
+      ...people.map(async (p) => { try { got[p] = await this.api.getTrace(s.result!.key, p); } catch { /* no trace: the step frames still show */ } }),
     ]);
     if (this.scenario()?.id !== s.id || this.scenario()?.result?.taken !== taken) return;
     this.traces.set(got);
@@ -773,7 +996,7 @@ export class FeaturesPage implements OnDestroy {
     else if (e.key === 'ArrowLeft') { e.preventDefault(); this.prev(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); this.down(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); const st = this.spotStep(); if (st && this.isOpen(st)) this.twist(st); else this.prev(); }
-    else if (e.key === 'Escape') { if (this.runMenu()) this.runMenu.set(false); else if (this.composing()) this.cancelNote(); else if (this.inside()) this.stepOut(); }
+    else if (e.key === 'Escape') { if (this.diffFile()) this.closeDiff(); else if (this.runMenu()) this.runMenu.set(false); else if (this.composing()) this.cancelNote(); else if (this.inside()) this.stepOut(); }
     else if (e.key === ' ') { e.preventDefault(); this.togglePlay(); }
     else if (e.key === 't' || e.key === 'T') this.toggleTimeline();
   };
@@ -781,6 +1004,8 @@ export class FeaturesPage implements OnDestroy {
   private async load() {
     try {
       const [config, info] = await Promise.all([this.api.getConfig(), this.api.getFeatures()]);
+      this.dayAgo.set(Date.now() - 86400000);
+      if (this.diffFile()) void this.loadDiff();
       try { this.notes.set(await this.api.listFeatureNotes()); this.notesReadable.set(true); this.notesError.set(null); }
       catch (e) { this.notesError.set(`The notes cannot be read: ${(e as Error).message}`); }
       this.config.set(config);
@@ -803,6 +1028,7 @@ export class FeaturesPage implements OnDestroy {
   }
 
   protected go(id: string, replace = false) {
+    if (!replace) this.closeDiff();
     void this.router.navigateByUrl(this.views.base('features') + '/' + id.split('/').map(encodeURIComponent).join('/'), { replaceUrl: replace });
   }
   protected toggle(path: string) {
@@ -813,12 +1039,14 @@ export class FeaturesPage implements OnDestroy {
 
   /** A scenario's state, or a feature's: failed when one failed, passed when all passed, playing while one plays. */
   private stateOf(s: Scenario): State {
-    return s.playing ? 'playing' : (this.validResult(s)?.verdict ?? 'none');
+    return s.playing ? 'playing' : s.status.state === 'changed' ? 'changed' : (s.result?.verdict ?? 'none');
   }
-  /** Its last run, unless the scenario, its app.md or the code it covers changed since: that run is out of sync. */
-  protected validResult = (s: Scenario) => (s.status.state === 'stale' ? null : s.result);
+  /** Its run, when it is a run of its steps as they are: only that one counts as passed or failed. */
+  protected validResult = (s: Scenario) => (s.status.state === 'played' ? s.result : null);
+  /** No run of its steps as they are, or asked to be played again. */
+  protected toPlay = (s: Scenario) => s.status.state !== 'played' || s.status.replay;
   private stateOfAll(all: Scenario[]): State {
-    const st = all.map((s) => this.stateOf(s));
+    const st = all.map((s) => (s.playing ? 'playing' : this.validResult(s)?.verdict ?? 'none') as State);
     if (st.includes('playing')) return 'playing';
     if (st.includes('fail')) return 'fail';
     if (st.includes('blocked')) return 'blocked';
@@ -828,8 +1056,8 @@ export class FeaturesPage implements OnDestroy {
     if (!all.length) return undefined;
     const pass = all.filter((s) => this.validResult(s)?.verdict === 'pass').length;
     const fail = all.filter((s) => { const r = this.validResult(s); return r && r.verdict !== 'pass'; }).length;
-    const stale = all.filter((s) => s.status?.state === 'stale').length;
-    return { pass, all: all.length, stale, title: `${pass} passed, ${fail} failed, ${all.length - pass - fail} not played, of ${all.length}${stale ? `; ${stale} out of date` : ''}` };
+    const stale = all.filter((s) => this.toPlay(s)).length;
+    return { pass, all: all.length, stale, title: `${pass} passed, ${fail} failed, of ${all.length}${stale ? `; ${stale} to play` : ''}` };
   }
   protected stepState = (st: Step): State => {
     if (st.played?.status) return st.played.status as State;
@@ -854,7 +1082,7 @@ export class FeaturesPage implements OnDestroy {
   };
   protected host = (u: string) => { try { return new URL(u).host; } catch { return ''; } };
   protected pathOf = (u: string) => { try { const x = new URL(u); return x.pathname + x.search; } catch { return u; } };
-  protected playCommand = (s: Scenario) => `${s.play.dir ? `cd ${s.play.dir} && ` : ''}${this.info()?.name ?? 'verdict'} artifacts features ${s.play.id}`;
+  protected playCommand = (s: Scenario) => `${s.play.dir ? `cd ${s.play.dir} && ` : ''}e2e-tester run ${s.play.id}`;
   protected readonly copiedCmd = signal<string | null>(null);
   protected async copy(text: string) {
     try { await navigator.clipboard.writeText(text); this.copiedCmd.set(text); setTimeout(() => this.copiedCmd.set(null), 1500); } catch { /* no clipboard */ }
@@ -864,7 +1092,7 @@ export class FeaturesPage implements OnDestroy {
   protected stepText = (n: number) => this.steps().find((st) => st.n === n)?.text.split('\n')[0] ?? '';
   protected clock = (ms: number) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   protected size = (b: number) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} kB` : `${b} B`);
-  protected frameUrl = (f: TraceFrame) => this.api.traceFile(this.scenario()!.id, this.personOf(), f.src);
+  protected frameUrl = (f: TraceFrame) => this.api.traceFile(this.scenario()!.result!.key, this.personOf(), f.src);
   /** The film's frame at a moment: the first one after it (what the action left), or the last one before it. */
   private frameNear(t: TraceModel, at: number, side: 'after' | 'before'): TraceFrame | null {
     const f = t.frames;
@@ -933,20 +1161,33 @@ export class FeaturesPage implements OnDestroy {
     const ms = this.calls()?.ms ?? Date.parse(r?.finished ?? '') - Date.parse(r?.started ?? '');
     return ms > 0 ? duration(ms) : '';
   });
+  /** Where the player was when a step was unfolded by its chevron: folding it brings that back. */
+  private readonly unfoldedFrom = new Map<number, Spot>();
   protected isOpen = (st: Step) => this.opened().has(st.n) || (this.inside() && this.spot()?.step === st.n);
   /** The chevron: unfolds what the tester did in the step and walks its actions, or folds it again. */
   protected twist(st: Step) {
     const open = !this.isOpen(st);
     this.opened.update((was) => { const now = new Set(was); if (open) now.add(st.n); else now.delete(st.n); return now; });
-    if (!open) { if (this.spot()?.step === st.n) this.stepOut(); return; }
-    if (this.spot()?.step !== st.n) { this.moved(); this.inside.set(false); this.spot.set({ step: st.n, action: null }); }
-    this.stepInto();
+    if (!open) {
+      // folded again: back to where you were before it was unfolded, so its tester's note folds away with it
+      const was = this.unfoldedFrom.get(st.n);
+      this.unfoldedFrom.delete(st.n);
+      if (this.spot()?.step === st.n) {
+        this.stepOut();
+        if (was && this.steps().some((x) => x.n === was.step)) this.spot.set(was);
+      }
+      return;
+    }
+    if (this.spot()?.step !== st.n) {
+      const from = this.spot();
+      if (from) this.unfoldedFrom.set(st.n, { step: from.step, action: null });
+      this.moved(); this.inside.set(false); this.spot.set({ step: st.n, action: null });
+    }
   }
   /** ↓: unfolds the step, then goes into its actions, then on. */
   private down() {
     const st = this.spotStep();
     if (st && !this.isOpen(st) && this.stepLogs().get(st.n)?.rows.length) this.twist(st);
-    else if (!this.inside() && this.actions().length) this.stepInto();
     else this.next();
   }
   protected twistAll() {
@@ -1017,8 +1258,9 @@ export class FeaturesPage implements OnDestroy {
         scenario: s.id, feature: s.file, step: sp?.step ?? null, step_text: st ? st.text : null,
         person: this.personOf() || null, action: a?.title ?? null, ordinal: a && sp?.action != null ? sp.action + 1 : null,
         x: d?.x ?? null, y: d?.y ?? null, panel: this.drawer() === 'none' ? null : this.drawer() + (this.wholeRun() ? ':all' : ''), note: text,
+        target: this.newTarget(), checksum: s.checksum, frame: this.shot()?.src ?? null,
       });
-      this.composing.set(false); this.draft.set(null);
+      this.composing.set(false); this.draft.set(null); this.newTarget.set(null);
       this.activeNote.set(note.id);
       this.notesError.set(null);
     } catch (e) {
@@ -1028,7 +1270,7 @@ export class FeaturesPage implements OnDestroy {
   }
   protected async saveEdit(n: FeatureNote, text: string) {
     this.editing.set(null);
-    try { await this.api.updateFeatureNote(n.id, text); this.notesError.set(null); }
+    try { await this.api.updateFeatureNote(n.id, { note: text }); this.notesError.set(null); }
     catch (e) { this.notesError.set(`The note was not saved: ${(e as Error).message}`); }
     await this.rereadNotes();
   }
@@ -1038,6 +1280,47 @@ export class FeaturesPage implements OnDestroy {
     try { await this.api.deleteNote(n.id, 'features'); this.notesError.set(null); }
     catch (err) { this.notesError.set(`The note was not removed: ${(err as Error).message}`); }
     await this.rereadNotes();
+  }
+  /** What was decided of a note; accepted, and its scenario played again since: to verify. */
+  protected noteState = (n: FeatureNote): NoteState | 'verify' => {
+    const state = n.state ?? 'open';
+    if (state !== 'accepted') return state;
+    const run = this.info()?.scenarios.find((s) => s.id === n.scenario)?.result;
+    return run && (run.finished ?? run.taken) > (n.updated_at ?? n.created_at ?? '') ? 'verify' : 'accepted';
+  };
+  /** The scenario's steps are not the ones the note was written on. */
+  protected noteStale = (n: FeatureNote) => { const s = this.info()?.scenarios.find((x) => x.id === n.scenario); return !!n.checksum && !!s && s.checksum !== n.checksum; };
+  protected stateTitle = (n: FeatureNote) => ({
+    open: 'Open: nothing decided yet', accepted: 'Accepted: to be fixed; it goes into the brief', rejected: 'Rejected: not to be fixed', closed: 'Closed: fixed, and seen to be',
+    verify: 'Accepted, and its scenario was played again since: look whether the new run shows it fixed',
+  })[this.noteState(n)];
+  protected readonly noteCounts = computed(() => {
+    const c = { open: 0, accepted: 0, verify: 0, done: 0 };
+    for (const n of this.notes()) { const st = this.noteState(n); if (st === 'open' || st === 'accepted' || st === 'verify') c[st]++; else c.done++; }
+    return c;
+  });
+  /** What a new note says is wrong; the words are still to type, so the box keeps the keys. */
+  protected pickNewTarget(t: NoteTarget) {
+    this.newTarget.set(this.newTarget() === t ? null : t);
+    (document.querySelector('.cn-new textarea') as HTMLTextAreaElement | null)?.focus();
+  }
+  protected async setTarget(n: FeatureNote, target: NoteTarget) {
+    try { await this.api.updateFeatureNote(n.id, { target: n.target === target ? null : target }); this.notesError.set(null); }
+    catch (e) { this.notesError.set(`The note was not saved: ${(e as Error).message}`); }
+    await this.rereadNotes();
+  }
+  protected async setState(n: FeatureNote, state: NoteState) {
+    try { await this.api.updateFeatureNote(n.id, { state }); this.notesError.set(null); }
+    catch (e) { this.notesError.set(`The note was not saved: ${(e as Error).message}`); }
+    await this.rereadNotes();
+  }
+  /** The accepted notes (the open ones when none is accepted yet) of every scenario, copied as a brief. */
+  protected async exportNotes() {
+    try {
+      const text = await this.api.exportFeatureNotes(this.noteCounts().accepted ? 'accepted' : 'open');
+      await navigator.clipboard.writeText(text);
+      this.exported.set(true); setTimeout(() => this.exported.set(false), 1500);
+    } catch (e) { this.notesError.set(`The notes were not copied: ${(e as Error).message}`); }
   }
   private async rereadNotes() {
     try { this.notes.set(await this.api.listFeatureNotes()); } catch { /* the list stays as it was */ }
@@ -1050,11 +1333,10 @@ export class FeaturesPage implements OnDestroy {
     this.activeNote.set(n.id);
     if (n.person && this.people().includes(n.person)) this.chosen.set(n.person);
     if (n.step === null) return;
-    const ord = n.ordinal ?? null;
     // the panel it was written with, open again; else as you left it
     if (n.panel) { const [which, all] = n.panel.split(':'); this.drawer.set(which as 'network' | 'console'); this.wholeRun.set(all === 'all'); }
-    this.inside.set(ord !== null);
-    this.spot.set({ step: n.step, action: ord !== null ? ord - 1 : null });
+    this.inside.set(false);
+    this.spot.set({ step: n.step, action: null });
   }
 
   protected async copyLink() {

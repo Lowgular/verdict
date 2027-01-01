@@ -155,3 +155,84 @@ export function traceModel(file) {
   };
   return z.model;
 }
+
+// ---- a trace with only what the player shows: for the shared store ----
+
+let crcTable = null;
+/** CRC-32 of bytes (zlib's own where Node has it). */
+function crc32(buf) {
+  if (typeof zlib.crc32 === 'function') return zlib.crc32(buf);
+  if (!crcTable) { crcTable = new Int32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c; } }
+  let c = -1;
+  for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+
+/** A zip of the files given: [{ name, bytes }]. Pictures are stored as they are, the rest deflated. No zip64. */
+export function writeZip(files) {
+  const parts = [], central = [];
+  let at = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name, 'utf8');
+    const stored = /\.(jpe?g|png|webp|webm|zip)$/i.test(f.name);
+    const data = stored ? f.bytes : zlib.deflateRawSync(f.bytes, { level: 6 });
+    const crc = crc32(f.bytes);
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(0x0800, 6); head.writeUInt16LE(stored ? 0 : 8, 8);
+    head.writeUInt32LE(0x00210000, 10);   // 1980-01-01, midnight: a trace's zip is the same bytes whenever it is made
+    head.writeUInt32LE(crc, 14); head.writeUInt32LE(data.length, 18); head.writeUInt32LE(f.bytes.length, 22); head.writeUInt16LE(name.length, 26);
+    const dir = Buffer.alloc(46);
+    dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt16LE(20, 4); dir.writeUInt16LE(20, 6); dir.writeUInt16LE(0x0800, 8); dir.writeUInt16LE(stored ? 0 : 8, 10);
+    dir.writeUInt32LE(0x00210000, 12); dir.writeUInt32LE(crc, 16); dir.writeUInt32LE(data.length, 20); dir.writeUInt32LE(f.bytes.length, 24);
+    dir.writeUInt16LE(name.length, 28); dir.writeUInt32LE(at, 42);
+    parts.push(head, name, data); central.push(dir, name);
+    at += 30 + name.length + data.length;
+  }
+  const size = central.reduce((n, b) => n + b.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(size, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, ...central, end]);
+}
+
+/** The frames of the film the player shows: the last one of each step (and the very last, for a trace with no steps). */
+function shownFrames(m) {
+  const f = m.frames, keep = new Set();
+  if (!f.length) return keep;
+  const before = (t) => { const i = f.findIndex((x) => x.t >= t); return i < 0 ? f.length - 1 : Math.max(0, f[i].t === t ? i : i - 1); };
+  for (const st of m.steps) keep.add(before(st.end));
+  if (!m.steps.length) keep.add(f.length - 1);
+  return new Set([...keep].map((i) => f[i].src));
+}
+
+/**
+ * A trace's zip with only what the player shows: the actions and their step groups, the requests and the
+ * console, and of the film one frame a step: how the page was when the step ended. Out go the page's own files
+ * (resources/: its scripts, styles and fonts), the snapshots of its DOM that point at them (only Playwright's
+ * own viewer renders those) and every other frame. That is nearly all of a trace's size.
+ * @returns {Buffer} the slim zip; the file is left as it is
+ */
+export function slimTrace(file) {
+  const shown = shownFrames(traceModel(file));
+  const buf = fs.readFileSync(file);
+  const out = [];
+  for (const [name, e] of entries(buf)) {
+    if (name.startsWith('resources/')) continue;
+    if (name.startsWith('screencast/') && /\.(jpe?g|png)$/i.test(name) && !shown.has(name)) continue;
+    let bytes = bytesOf(buf, e);
+    if (!name.includes('/') && name.endsWith('.trace')) {
+      bytes = Buffer.from(bytes.toString('utf8').split('\n').filter((l) => {
+        if (l.includes('"type":"frame-snapshot"')) return false;
+        if (!l.includes('"type":"screencast-frame"')) return true;
+        try { const ev = JSON.parse(l); return shown.has(ev.file ?? (ev.sha1 ? `resources/${ev.sha1}` : '')); } catch { return true; }
+      }).join('\n'));
+    }
+    out.push({ name, bytes });
+  }
+  return writeZip(out);
+}
+
+/** A tester's log without the pictures in it: every browser call's screenshot is there as base64 (most of a
+ *  log's size) and nothing shown reads them; the frames are kept as files. */
+export function slimLog(text) {
+  return String(text).replace(/"[A-Za-z0-9+/=]{2000,}"/g, '""');
+}

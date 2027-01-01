@@ -19,11 +19,12 @@ The viewer
   ${NAME} view features | view ui | view code    one of the three views alone (view ui, view code: see the README)
 
 The runner
-  ${NAME} run                               plays what is to play: new scenarios and changed ones
-  ${NAME} run <feature | scenario>…         only these (login, login.feature, login/a-wrong-password)
-  ${NAME} run --all                         every scenario
+  ${NAME} run                               plays every scenario
+  ${NAME} run <folder>                      every scenario of the feature files in that folder
+  ${NAME} run <file>.feature                that file's scenarios
+  ${NAME} run <file>.feature:<line>         the one scenario that line is in
   ${NAME} run … --headed                    with the browsers in windows on this screen (headless by default)
-  ${NAME} run … [--tag <tag>] [--env <name> | --url <address>] [--parallel <n>] [--model <model>] [--video] [--dry-run]
+  ${NAME} run … [--to-play] [--tag <tag>] [--env <name> | --url <address>] [--parallel <n>] [--model <model>] [--video] [--dry-run]
 
   ${NAME} --help | --version
 

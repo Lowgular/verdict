@@ -233,7 +233,7 @@ test('view features: every scenario with its state and its run, a file whole, a 
     const file = (await get('/api/features/file?file=list.feature')).body;
     assert.deepEqual([file.lines[1], file.lines[s.line - 1].trim()], ['Feature: A list', 'Scenario: A draft is private']);
     assert.equal((await get('/api/features/file?file=../x')).status, 404);
-    assert.equal((await get('/api/features/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: ['nope'] }) })).status, 404, 'the runner is asked only for scenarios there are');
+    assert.equal((await get('/api/features/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'nope' }) })).status, 404, 'the runner is asked only for scenarios there are');
     const json = (method, body) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const made = (await get('/api/notes/features', json('POST', { scenario: a, feature: 'list.feature', step: 4, step_text: 'Then I see a card', note: 'wrong', target: 'scenario', checksum: s.checksum, frame: `/runs/${run.key}/steps/04.png?v=1` }))).body;
     assert.deepEqual([made.target, made.state, made.checksum, made.picture], ['scenario', 'open', s.checksum, true]);

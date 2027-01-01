@@ -77,15 +77,20 @@ async function withApp(fn) {
   try { return await fn(`http://127.0.0.1:${app.address().port}`); } finally { app.closeAllConnections?.(); app.close(); }
 }
 
-test('which scenarios a command means, and the people of app.md', () => {
-  const all = [{ id: 'list/a-draft', feature: 'list', file: 'list.feature', tags: ['core'] }, { id: 'list/the-command', feature: 'list', file: 'list.feature', tags: [] }, { id: 'items/one', feature: 'items', file: 'items.feature', tags: ['open'] }];
-  const ids = (r) => r.chosen.map((s) => s.id);
-  assert.equal(ids(chooseScenarios(all)).length, 3);
-  assert.deepEqual(ids(chooseScenarios(all, ['list'])), ['list/a-draft', 'list/the-command']);
-  assert.deepEqual(ids(chooseScenarios(all, ['items.feature'])), ['items/one'], 'a feature by its file, as a person sees it changed');
-  assert.deepEqual(ids(chooseScenarios(all, ['list/the'])), ['list/the-command']);
-  assert.deepEqual(ids(chooseScenarios(all, [], ['@core'])), ['list/a-draft']);
-  assert.deepEqual(chooseScenarios(all, ['nope']).unknown, ['nope']);
+test('which scenarios a command means: nothing, a folder, a feature file, a line of one; and the people of app.md', () => {
+  const F = path.join(path.sep, 'p', 'features');
+  const all = [{ id: 'list/a-draft', file: 'list.feature', line: 8, tags: ['core'] }, { id: 'list/the-command', file: 'list.feature', line: 13, tags: [] }, { id: 'admin/items/one', file: 'admin/items.feature', line: 3, tags: ['open'] }];
+  const ids = (paths, cwd = F, tags = []) => chooseScenarios(all, F, cwd, paths, tags).chosen.map((s) => s.id);
+  assert.equal(ids([]).length, 3, 'nothing named: every scenario');
+  assert.deepEqual(ids(['list.feature']), ['list/a-draft', 'list/the-command']);
+  assert.deepEqual(ids(['admin']), ['admin/items/one'], 'a folder: the files in it and below');
+  assert.deepEqual(ids(['items.feature'], path.join(F, 'admin')), ['admin/items/one'], 'a path is read from where the command is run');
+  assert.equal(ids(['features'], path.join(path.sep, 'p')).length, 3, 'the features folder itself, from above');
+  assert.equal(ids(['.'], path.join(path.sep, 'p')).length, 3, 'a folder above it: everything');
+  assert.deepEqual(ids(['list.feature:13']), ['list/the-command']);
+  assert.deepEqual(ids(['list.feature:11']), ['list/a-draft'], 'a line inside a scenario is that scenario');
+  assert.deepEqual(ids([], F, ['@core']), ['list/a-draft']);
+  for (const nope of ['nope', 'nope.feature', 'list.feature:2', '../elsewhere']) assert.deepEqual(chooseScenarios(all, F, F, [nope]).unknown, [nope]);
   assert.deepEqual(peopleOf(APP), ['user-1', 'keith.ryan']);
 });
 
@@ -94,7 +99,7 @@ test('run --dry-run: what is to play, a tester per scenario with a browser per p
   await withApp(async (url) => {
     const r = await tester(top, ['run', '--dry-run', '--url', url]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Testers: 2, 2 at a time/, 'nothing named: every scenario without a run of its steps');
+    assert.match(r.stdout, /Testers: 2, 2 at a time/, 'nothing named: every scenario');
     assert.match(r.stdout, /## list\/a-draft-is-private-until-it-is-published — 4 steps — @list @core/);
     assert.match(r.stdout, /user-1: the tools of `browser_user_1`/);
     assert.match(r.stdout, /keith\.ryan: the tools of `browser_keith_ryan`/);
@@ -123,36 +128,87 @@ test('run for real (a stand-in for the agent): the run is kept by verdict under 
     assert.deepEqual([kept.url, kept.commit, kept.checksum], [url, git(top, 'rev-parse', 'HEAD'), runs[0].checksum], 'the checksum is verdict\'s; the commit is said with it');
     assert.ok(fs.existsSync(path.join(runs[0].dir, 'agent.log')));
     assert.deepEqual(fs.readdirSync(path.join(top, '.verdict', 'runs')).filter((f) => f.startsWith('.')), [], 'nothing half-made is left');
-    const again = await tester(top, ['run', '--url', url], { VERDICT_HARNESS: path.join(top, 'harness.sh') });
+    const again = await tester(top, ['run', '--to-play', '--url', url], { VERDICT_HARNESS: path.join(top, 'harness.sh') });
     assert.match(again.stdout, /nothing to play/);
     // a step changes: only that scenario is to play
     fs.writeFileSync(path.join(top, 'features', 'list.feature'), LIST.replace('Then I see a hint', 'Then I see a hint: "/todo <name>"'));
-    const dry = await tester(top, ['run', '--dry-run', '--url', url]);
+    const dry = await tester(top, ['run', '--dry-run', '--to-play', '--url', url]);
+    assert.match((await tester(top, ['run', '--dry-run', '--url', url, 'features/list.feature:10'])).stdout, /Testers: 1, 1 at a time[\s\S]*## list\/a-draft-is-private/, 'one scenario, by a line of its file');
+    assert.match((await tester(top, ['run', '--dry-run', '--url', url, 'features'])).stdout, /Testers: 2, 2 at a time/, 'a folder');
     assert.match(dry.stdout, /Testers: 1, 1 at a time/);
     assert.match(dry.stdout, /## list\/the-command-needs-a-name/);
   });
 });
-test('the viewer\'s Run buttons: a file\'s scenarios, then what is to play, played by the runner as its own process', async () => {
+test('the viewer\'s Run buttons: a scenario, a feature file, everything, played by the runner as its own process', async () => {
   const top = repo();
   await withApp(async (url) => {
     fs.writeFileSync(path.join(top, 'features', 'verdict.json'), JSON.stringify({ ui: { url } }));
-    const port = 4900 + Math.floor(Math.random() * 500);
+    const port = 5600 + Math.floor(Math.random() * 300);
     const child = spawn(process.execPath, [cli, 'view', '--port', String(port), '--no-app'], { cwd: top, env: { ...ENV, NOTES_STORE: 'file', VERDICT_HARNESS: path.join(top, 'harness.sh') }, stdio: 'ignore' });
     const call = async (p, body) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined); return { status: r.status, body: await r.json() }; };
     const until = async (fn) => { for (let i = 0; i < 100; i++) { const v = await fn().catch(() => null); if (v) return v; await new Promise((r) => setTimeout(r, 150)); } throw new Error('timed out'); };
     try {
       const first = await until(async () => (await call('/api/features')).body);
       assert.deepEqual([first.scenarios.map((s) => s.status.state)], [['new', 'new']]);
-      const one = await call('/api/features/play', { ids: [first.scenarios[1].id] });
-      assert.deepEqual([one.status, one.body.scenarios], [202, ['list/the-command-needs-a-name']]);
-      assert.equal((await call('/api/features/play', { ids: [first.scenarios[1].id] })).status, 409, 'it is playing already');
-      assert.equal((await call('/api/features/play', { ids: ['nope'] })).status, 404);
-      await until(async () => (await call('/api/features')).body.scenarios[1].status.state === 'played');
-      const due = await call('/api/features/play', { toPlay: true, headed: true });
-      assert.deepEqual([due.status, due.body.scenarios], [202, ['list/a-draft-is-private-until-it-is-published']], 'what is to play: only the one with no run');
+      const one = await call('/api/features/play', { id: first.scenarios[1].id });
+      assert.deepEqual([one.status, one.body.scenarios], [202, ['list/the-command-needs-a-name']], 'one scenario: the player\'s Run');
+      assert.equal((await call('/api/features/play', { id: first.scenarios[1].id })).status, 409, 'it is playing already');
+      assert.equal((await call('/api/features/play', { id: 'nope' })).status, 404);
+      assert.equal((await call('/api/features/play', { path: '../x' })).status, 404);
+      const after = await until(async () => { const f = (await call('/api/features')).body; return f.scenarios[1].status.state === 'played' && !f.scenarios[1].playing && f; });
+      assert.equal(after.scenarios[0].status.state, 'new', 'only the one asked for was played');
+      const file = await call('/api/features/play', { path: 'list.feature', headed: true });
+      assert.deepEqual([file.status, file.body.scenarios.length], [202, 2], 'a feature file: all its scenarios');
       const done = await until(async () => { const f = (await call('/api/features')).body; return f.scenarios.every((s) => s.status.state === 'played' && !s.playing) && f; });
       assert.deepEqual(done.scenarios.map((s) => s.result.verdict), ['pass', 'pass']);
-      assert.equal((await call('/api/features/play', { toPlay: true })).status, 409, 'nothing is to play');
+      assert.equal((await call('/api/features/play', { path: '' })).status, 202, 'nothing named: everything');
+      await until(async () => (await call('/api/features')).body.scenarios.every((s) => !s.playing));
+    } finally { child.kill(); }
+  });
+});
+
+test('while a scenario plays: the steps judged so far and the one the agent is on, from its begun folder', async () => {
+  const { progressOf } = await import('../server/progress.mjs');
+  const { FileRunsStore } = await import('../server/runs/file-store.mjs');
+  const top = tmp();
+  const store = new FileRunsStore({ root: top, featuresDir: top, dir: path.join(top, 'runs') });
+  const dir = store.begin('abcd1234abcd1234', { id: 'list/a-draft' });
+  assert.deepEqual(store.live().map((l) => [l.id, l.dir]), [['list/a-draft', dir]]);
+  assert.deepEqual(progressOf(dir, 4), { current: 1, steps: [] }, 'nothing yet: the first step');
+  const group = (n) => JSON.stringify({ type: 'assistant', input: { code: `async (page) => { await page.context().tracing.group('0${n} · When I do'); }` } }) + '\n';
+  fs.writeFileSync(path.join(dir, 'agent.log'), group(1));
+  fs.writeFileSync(path.join(dir, 'progress.jsonl'), '{"n":1,"status":"pass"}\n');
+  assert.deepEqual(progressOf(dir, 4), { current: 2, steps: [{ n: 1, status: 'pass' }] }, 'judged, the next not opened yet: the first not judged');
+  fs.appendFileSync(path.join(dir, 'agent.log'), group(2) + group(3));
+  fs.appendFileSync(path.join(dir, 'progress.jsonl'), '{"n":2,"status":"fail"}\n{"n":9,"status":"pass"}\nnot json\n{"n":3,"sta');
+  assert.deepEqual(progressOf(dir, 4), { current: 3, steps: [{ n: 1, status: 'pass' }, { n: 2, status: 'fail' }] }, 'the step opened in the trace; a line half written or of no step is left out');
+  fs.writeFileSync(path.join(dir, 'result.json'), '{"verdict":"fail","steps":[]}');
+  store.commit(dir);
+  assert.deepEqual([store.live(), fs.existsSync(path.join(top, 'runs', 'abcd1234abcd1234', 'progress.jsonl'))], [[], false], 'kept: no longer playing, and the progress is gone');
+});
+
+test('Stop: the runner the viewer started ends, what it had begun is dropped, and the scenario is as it was', async () => {
+  const top = repo();
+  // an agent that never finishes by itself
+  write(path.join(top, 'slow.sh'), '#!/bin/sh\n[ "$1" = check ] && { printf \'slow\\there\\n\'; exit 0; }\nsleep 60 &\npid=$!\ntrap \'kill "$pid" 2>/dev/null\' INT TERM\nwait "$pid"\n', 0o755);
+  await withApp(async (url) => {
+    fs.writeFileSync(path.join(top, 'features', 'verdict.json'), JSON.stringify({ ui: { url } }));
+    const port = 6000 + Math.floor(Math.random() * 300);
+    const child = spawn(process.execPath, [cli, 'view', '--port', String(port), '--no-app'], { cwd: top, env: { ...ENV, NOTES_STORE: 'file', VERDICT_HARNESS: path.join(top, 'slow.sh') }, stdio: 'ignore' });
+    const call = async (p, body) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined); return { status: r.status, body: await r.json() }; };
+    const until = async (fn) => { for (let i = 0; i < 100; i++) { const v = await fn().catch(() => null); if (v) return v; await new Promise((r) => setTimeout(r, 150)); } throw new Error('timed out'); };
+    const begun = () => { try { return fs.readdirSync(path.join(top, '.verdict', 'runs')).filter((n) => n.startsWith('.new-')); } catch { return []; } };
+    try {
+      await until(async () => (await call('/api/features')).body);
+      assert.equal((await call('/api/features/stop', {})).status, 409, 'nothing is playing');
+      assert.equal((await call('/api/features/play', { path: 'list.feature' })).status, 202);
+      const playing = await until(async () => { const f = (await call('/api/features')).body; return begun().length === 2 && f.scenarios.every((s) => s.playing && s.stoppable && s.progress) && f; });
+      assert.deepEqual(playing.scenarios.map((s) => s.progress.current), [1, 1]);
+      const stopped = await call('/api/features/stop', { id: playing.scenarios[0].id });
+      assert.deepEqual([stopped.status, stopped.body.stopped.length], [202, 2], 'started together, stopped together');
+      const after = await until(async () => { const f = (await call('/api/features')).body; return f.scenarios.every((s) => !s.playing) && f; });
+      assert.deepEqual([after.scenarios.map((s) => s.status.state), begun()], [['new', 'new'], []], 'nothing half-played is kept');
+      assert.equal((await call('/api/features/stop', { id: playing.scenarios[0].id })).status, 409);
     } finally { child.kill(); }
   });
 });

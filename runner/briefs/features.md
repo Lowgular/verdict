@@ -52,6 +52,9 @@ test; you do not fix the app or change it.
 - **Trace.** Right after a person's browser first opens a page, call that browser's start-tracing tool; before
   you close it, its stop-tracing tool. The trace keeps every action you take there, with the page before and
   after it, for a person to step through.
+- **Say how each step went, as you go.** Right after you judge a step, append one line to `{{out}}/progress.jsonl`
+  with your shell, its number and `pass`, `fail` or `not-played`: `echo '{"n":3,"status":"pass"}' >> {{out}}/progress.jsonl`.
+  Whoever watches sees the scenario step by step while you play it. It is not the result: `result.json` is.
 - **Each step is a group in the trace.** Right before you play a step, in the browser of the person the step is
   about, run this with that browser's run-code tool (`browser_run_code_unsafe`), the step's number and its words
   in it:

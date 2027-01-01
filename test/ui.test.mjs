@@ -59,7 +59,7 @@ test('--help names the commands and every option; what is not a command is refus
   const help = command(tmp, ['--help']);
   assert.equal(help.status, 0);
   for (const s of [`${NAME} view [--port <n>]`, `${NAME} status [--json]`, `${NAME} scenarios [--to-play] [--json]`, `${NAME} runs [--json] | runs begin <scenario id> | runs commit <folder> | runs adopt`,
-    `${NAME} notes export [--state <state>] [--json]`, 'RUNS_STORE', `${NAME} run <feature | scenario>…`, `${NAME} run --all`, '--headed', 'VERDICT_HARNESS', 'NOTES_STORE=supabase|file', 'NOTES_REVIEWER', '4310']) assert.ok(help.stdout.includes(s), s);
+    `${NAME} notes export [--state <state>] [--json]`, 'RUNS_STORE', `${NAME} run <folder>`, `${NAME} run <file>.feature:<line>`, '--parallel <n>', '--headed', 'VERDICT_HARNESS', 'NOTES_STORE=supabase|file', 'NOTES_REVIEWER', '4310']) assert.ok(help.stdout.includes(s), s);
   assert.equal(command(tmp, []).stdout, help.stdout);
   for (const args of [['nonsense'], ['artifacts'], ['artifacts', 'code'], ['view'], ['view', 'ui', 'some-folder'], ['view', 'ui', '--port', 'x', '--no-app'], ['import'], ['import', 'ui-review'], ['generate', 'ui', '.']]) {
     assert.equal(command(tmp, args).status, 2, args.join(' '));

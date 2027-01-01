@@ -76,6 +76,26 @@ export class FileRunsStore {
     return dir;
   }
 
+  /** The runs being played now: { id, dir, started } of each folder begin() gave that is still written to
+   *  (something in it changed in the last quarter of an hour: a run that died leaves a folder behind). */
+  live() {
+    let names = [];
+    try { names = fs.readdirSync(this.dir).filter((n) => n.startsWith('.new-')); } catch { return []; }
+    const out = [];
+    for (const name of names) {
+      const dir = path.join(this.dir, name);
+      const facts = readJson(path.join(dir, FACTS));
+      if (!facts?.id) continue;
+      let last = 0, started = 0;
+      try {
+        started = fs.statSync(path.join(dir, FACTS)).mtimeMs;
+        for (const f of [FACTS, 'agent.log', 'progress.jsonl']) { try { last = Math.max(last, fs.statSync(path.join(dir, f)).mtimeMs); } catch { /* not there yet */ } }
+      } catch { continue; }
+      if (Date.now() - last < 15 * 60 * 1000) out.push({ id: facts.id, dir, started: new Date(started).toISOString() });
+    }
+    return out;
+  }
+
   /** The run a tester finished in a folder begin() gave: its facts go into result.json, and it takes its place. */
   commit(dir) {
     const facts = readJson(path.join(dir, FACTS));
@@ -85,6 +105,7 @@ export class FileRunsStore {
     if (!result) { fs.rmSync(dir, { recursive: true, force: true }); return null; }
     fs.writeFileSync(file, JSON.stringify({ ...result, ...facts }, null, 2) + '\n');
     fs.rmSync(path.join(dir, FACTS), { force: true });
+    fs.rmSync(path.join(dir, 'progress.jsonl'), { force: true });   // how it went while it played: the result says it now
     const to = path.join(this.dir, facts.checksum);
     fs.rmSync(to, { recursive: true, force: true });
     fs.renameSync(dir, to);

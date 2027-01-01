@@ -21,13 +21,15 @@ export const DEFAULT_PARALLEL = 3;
 const CAPABILITIES = ['read', 'write', 'shell'];
 
 export const RUN_HELP = `  Plays scenarios of the feature files against the running app and leaves a run of each, kept by verdict.
-  Run it where you would run verdict: in the repository, or in the folder of an app.md. That app.md says how
-  to play (where, the people: a table of \`logins\`, how to set a scene up).
-  With nothing named it plays what is to play: the scenarios with no run of their steps as they are, and the
-  ones a sync asked to play again (\`verdict status\` lists them).
-  <feature | scenario>…   only these: a feature's name (list) or file (list.feature), or a scenario,
-                          "<feature>/<its name, or the start of it, in lowercase-with-dashes>"
-  --all               every scenario, also the ones that have a run of their steps
+  Run it where you would run verdict view: in the repository, or in the folder of an app.md. That app.md
+  says how to play (where, the people: a table of \`logins\`, how to set a scene up).
+  Which scenarios is said by where they are, as a path from the folder you are in:
+  (nothing)               every scenario
+  <folder>                every scenario of the feature files in that folder and below it
+  <file>.feature          that file's scenarios
+  <file>.feature:<line>   the one scenario that line is in
+  --to-play           of those, only the ones with no run of their steps as they are (new or changed), and
+                      the ones a sync asked to play again (\`verdict status\` lists them)
   --tag <tag>         only the scenarios with this tag (core, @open, …); may be given more than once
   --env <name>        the environment to play on, from ${ENV_FILE} in the features folder or above it: its
                       tokens ({{app}}, {{api}}…) fill app.md and the steps, and its guard decides which
@@ -193,7 +195,7 @@ function stamp(file, facts) {
 
 /** @returns {Promise<number>} the exit code */
 export async function run(args, cwd = process.cwd()) {
-  const spec = { '--url': true, '--env': true, '--confirm': true, '--parallel': true, '--model': true, '--dry-run': false, '--tag': true, '--video': false, '--headed': false, '--all': false };
+  const spec = { '--url': true, '--env': true, '--confirm': true, '--parallel': true, '--model': true, '--dry-run': false, '--tag': true, '--video': false, '--headed': false, '--to-play': false };
   // --tag may be given more than once
   const tags = [];
   const rest = [];
@@ -210,13 +212,11 @@ export async function run(args, cwd = process.cwd()) {
 
   const all = project.scenarios;
   if (!all.length) throw usageError(`the feature files in ${dir} have no scenarios`);
-  const { chosen: picked, unknown } = chooseScenarios(all, picks, tags);
-  if (unknown.length) throw usageError(`no feature or scenario ${unknown.map((u) => `"${u}"`).join(', ')} here (features: ${[...new Set(all.map((s) => s.feature))].join(', ')})`);
+  const { chosen: picked, unknown } = chooseScenarios(all, dir, cwd, picks, tags);
+  if (unknown.length) throw usageError(`${unknown.map((u) => `"${u}"`).join(', ')}: no feature file, folder of feature files or scenario there. Name a path: a folder, <file>.feature, or <file>.feature:<line>`);
   if (!picked.length) throw usageError(`no scenario has the tag${tags.length > 1 ? 's' : ''} ${tags.join(', ')}`);
-  // nothing named: what is to play (no run of its steps as they are, or a sync asked for it again)
-  const named = picks.length || tags.length || options.all;
-  const chosen = named ? picked : picked.filter((s) => s.state !== 'played' || s.replay);
-  if (!chosen.length) { console.log(`${NAME}: nothing to play: every scenario has a run of its steps as they are (--all plays them again)`); return 0; }
+  const chosen = options['to-play'] ? picked.filter((s) => s.state !== 'played' || s.replay) : picked;
+  if (!chosen.length) { console.log(`${NAME}: nothing to play: every scenario there has a run of its steps as they are`); return 0; }
 
   // where: an environment of .verdict/environments.json, when the repo has one; else --url, remembered
   const envs = findEnvironments(dir);
@@ -324,7 +324,14 @@ export async function run(args, cwd = process.cwd()) {
   const commitNow = head.status === 0 ? { commit: head.stdout.trim() } : {};
   const before = checkout ? checkoutState(checkout) : null;
   const children = new Set();
-  const stop = () => { for (const c of children) c.kill(); process.exit(130); };
+  // stopped (Ctrl+C, or the viewer's Stop): the agents end, their browsers close, and what they had begun is
+  // dropped, so nothing half-played is kept or shown as still playing
+  const stop = () => {
+    for (const c of children) c.kill();
+    for (const t of testers) { try { t.browsers.done(); } catch { /* not opened */ } if (path.basename(t.out).startsWith('.new-')) fs.rmSync(t.out, { recursive: true, force: true }); }
+    console.error(`${NAME}: stopped; nothing of what was playing is kept`);
+    process.exit(130);
+  };
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
   console.error(`▸ ${testers.length} ${testers.length === 1 ? 'scenario' : 'scenarios'} on ${model}, ${Math.min(parallel, testers.length)} at a time; a scenario takes some minutes. What each tester says goes to its run's agent.log (${project.runs.where}/)`);
 

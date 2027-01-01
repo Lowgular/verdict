@@ -713,3 +713,8 @@ button.pv-twist:hover { color: var(--v-text); background: var(--v-hover); }
 .vsc .fv-run-side .fv-run-more { padding: 0 3px; }
 .vsc .fv-run-side .fv-run-menu { left: auto; right: 0; min-width: 210px; }
 .vsc .fv-run-menu button:disabled { opacity: .5; cursor: default; }
+/* a scenario while it is played: each step's mark as its agent judges it, a spinner on the one it is on */
+.pv-live { display: inline-flex; width: 18px; flex: none; justify-content: center; }
+.pv-live .ci { font-size: 14px; }
+.vsc .fv-run.fv-stop { border-color: var(--v-error); color: var(--v-error); }
+.vsc .fv-run.fv-stop:hover { background: rgba(229, 83, 75, .14); }

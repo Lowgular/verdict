@@ -42,6 +42,10 @@ export interface Scenario {
   steps: { n: number; text: string; kind: string; background: boolean }[];
   /** When its tester started, while it plays. */
   playing: string | null;
+  /** Whether the viewer started its run, and so can stop it (one started in a terminal is stopped there). */
+  stoppable: boolean;
+  /** While it plays: the step its agent is on, and the steps it has judged so far. */
+  progress: { current: number | null; steps: { n: number; status: 'pass' | 'fail' | 'not-played' }[] } | null;
   result: ScenarioResult | null;
   line: number;
   /** The checksum of its steps: a run belongs to these words. */

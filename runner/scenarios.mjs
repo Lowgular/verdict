@@ -40,16 +40,32 @@ export function peopleOf(app) {
 }
 
 /**
- * Which scenarios a command means: none given is all; a feature's name (or its file) is its scenarios;
- * "<feature>/<slug>" or the start of a slug is one; @tag (or tag) given with --tag keeps those with the tag.
+ * Which scenarios a command means, by where they are: nothing given is every scenario; a folder is every
+ * scenario of the feature files in it and below it; a feature file is its scenarios; <file>.feature:<line> is
+ * the scenario that line is in. Paths are read from the folder the command is run in. --tag keeps those with
+ * the tag (@core or core). `unknown`: the paths that are no feature file, no folder, or hold no scenario.
  */
-export function chooseScenarios(all, picks = [], tags = []) {
+export function chooseScenarios(all, featuresDir, cwd = featuresDir, paths = [], tags = []) {
   let chosen = all;
-  if (picks.length) {
-    const means = (s, p) => s.feature === p || s.file === p || s.id === p || s.id.startsWith(p.includes('/') ? p : `${s.feature}/${p}`);
-    chosen = all.filter((s) => picks.some((p) => means(s, p)));
-    const unknown = picks.filter((p) => !all.some((s) => means(s, p)));
+  const unknown = [];
+  if (paths.length) {
+    const picked = new Set();
+    for (const given of paths) {
+      const m = /^(.*\.feature):(\d+)$/.exec(given);
+      const abs = path.resolve(cwd, m ? m[1] : given);
+      const rel = path.relative(featuresDir, abs).split(path.sep).join('/');
+      let found = [];
+      if (/\.feature$/.test(abs)) {
+        found = all.filter((s) => s.file === rel);
+        // a line: the scenario it is in, that is the last one starting at or above it
+        if (m && found.length) { const at = found.filter((s) => s.line <= Number(m[2])).sort((x, y) => y.line - x.line)[0]; found = at ? [at] : []; }
+      } else if (rel === '' || (featuresDir + path.sep).startsWith(abs + path.sep)) found = all;   // the features folder, or one above it
+      else if (!rel.startsWith('..')) found = all.filter((s) => s.file.startsWith(rel + '/'));
+      if (!found.length) unknown.push(given);
+      for (const s of found) picked.add(s);
+    }
     if (unknown.length) return { chosen: [], unknown };
+    chosen = all.filter((s) => picked.has(s));
   }
   const want = tags.map((t) => t.replace(/^@/, ''));
   if (want.length) chosen = chosen.filter((s) => want.some((t) => s.tags.includes(t)));

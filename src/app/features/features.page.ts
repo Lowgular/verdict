@@ -86,15 +86,19 @@ const PLAY_MS = 2500;
                   <span class="ci ci-circle-large-outline fv-none"></span>{{ totals().none }}
                 </span>
                 <span class="fv-run-split fv-run-side">
-                  <button type="button" class="fv-run" data-a="run-to-play" [disabled]="!counts().play || anyPlaying()" [title]="anyPlaying() ? 'The runner is playing' : counts().play ? 'The runner plays the ' + counts().play + ' to play: new and changed scenarios' : 'Nothing is to play: every scenario has a run of its steps'" (click)="runSet({ toPlay: true }, counts().play)">
-                    <span class="ci" [class.ci-play]="!anyPlaying()" [class.ci-loading]="anyPlaying()" [class.fv-spin]="anyPlaying()"></span> {{ anyPlaying() ? 'Playing' : 'Run ' + counts().play }}
-                  </button>
+                  @if (anyStoppable()) {
+                    <button type="button" class="fv-run fv-stop" data-a="stop-all" title="Stop everything that is playing: the agents end, their browsers close, nothing of those runs is kept" (click)="stopRun()">
+                      <span class="ci ci-debug-stop"></span> Stop
+                    </button>
+                  } @else {
+                    <button type="button" class="fv-run" data-a="run-all" [disabled]="anyPlaying()" [title]="anyPlaying() ? 'Playing, started in a terminal: stop it there' : 'The runner plays all ' + info()!.scenarios.length + ' scenarios'" (click)="runSet({ path: '' }, info()!.scenarios.length)">
+                      <span class="ci" [class.ci-play]="!anyPlaying()" [class.ci-loading]="anyPlaying()" [class.fv-spin]="anyPlaying()"></span> {{ anyPlaying() ? 'Playing' : 'Run all' }}
+                    </button>
+                  }
                   <button type="button" class="fv-run fv-run-more" data-a="run-all-more" [disabled]="anyPlaying()" title="More ways to run" aria-haspopup="menu" [attr.aria-expanded]="allMenu()" (click)="allMenu.set(!allMenu())"><span class="ci ci-chevron-down"></span></button>
                   @if (allMenu()) {
                     <div class="fv-run-menu" role="menu">
-                      <button type="button" role="menuitem" data-a="run-to-play-headed" [disabled]="!counts().play" (click)="runSet({ toPlay: true }, counts().play, true)"><span class="ci ci-browser"></span> Run {{ counts().play }} to play, headed</button>
-                      <button type="button" role="menuitem" data-a="run-all" (click)="runSet({ all: true }, info()!.scenarios.length)"><span class="ci ci-play"></span> Run all {{ info()!.scenarios.length }}</button>
-                      <button type="button" role="menuitem" data-a="run-all-headed" (click)="runSet({ all: true }, info()!.scenarios.length, true)"><span class="ci ci-browser"></span> Run all {{ info()!.scenarios.length }}, headed</button>
+                      <button type="button" role="menuitem" data-a="run-all-headed" (click)="runSet({ path: '' }, info()!.scenarios.length, true)"><span class="ci ci-browser"></span> Run all, headed</button>
                     </div>
                   }
                 </span>
@@ -115,10 +119,6 @@ const PLAY_MS = 2500;
                       <span class="ex-name">{{ r.label }}</span>
                       @if (r.scenario!.status.replay) { <span class="ci ci-debug-restart fv-stale" title="A sync asked for it to be played again: its code changed"></span> }
                       @if (scenarioCounts().get(r.scenario!.id); as k) { <span class="ex-notes" [title]="k + (k === 1 ? ' note' : ' notes')"><span class="ci ci-comment"></span>{{ k }}</span> }
-                      @if (!r.scenario!.playing) {
-                        <button type="button" class="ib fv-go" [attr.data-run]="r.scenario!.id" title="Run this scenario" (click)="$event.stopPropagation(); runSet({ ids: [r.scenario!.id] }, 1)"><span class="ci ci-play"></span></button>
-                        <button type="button" class="ib fv-go" [attr.data-run-headed]="r.scenario!.id" title="Run it headed: its browser in a window on this screen" (click)="$event.stopPropagation(); runSet({ ids: [r.scenario!.id] }, 1, true)"><span class="ci ci-browser"></span></button>
-                      }
                       @if (validResult(r.scenario!); as res) { <span class="fv-tally" [title]="passed(r.scenario!) + ' of ' + res.steps.length + ' steps passed'">{{ passed(r.scenario!) }}/{{ res.steps.length }}</span> }
                     </div>
                   } @else {
@@ -128,8 +128,8 @@ const PLAY_MS = 2500;
                       <span class="ex-name">{{ r.label }}</span>
                       @if (r.tally?.stale; as k) { <span class="fv-stale-n" [title]="k + ' to play: no run of their steps as they are, or asked to be played again'"><span class="ci ci-sync"></span>{{ k }}</span> }
                       @if (r.state !== 'playing') {
-                        <button type="button" class="ib fv-go" [attr.data-run]="r.path" [title]="'Run the ' + idsUnder(r.path).length + ' scenarios of this ' + (r.kind === 'file' ? 'file' : 'folder')" (click)="$event.stopPropagation(); runSet({ ids: idsUnder(r.path) }, idsUnder(r.path).length)"><span class="ci ci-play"></span></button>
-                        <button type="button" class="ib fv-go" [attr.data-run-headed]="r.path" title="Run them headed: the browsers in windows on this screen" (click)="$event.stopPropagation(); runSet({ ids: idsUnder(r.path) }, idsUnder(r.path).length, true)"><span class="ci ci-browser"></span></button>
+                        <button type="button" class="ib fv-go" [attr.data-run]="r.path" [title]="'Run the ' + idsUnder(r.path).length + ' scenarios of this ' + (r.kind === 'file' ? 'file' : 'folder')" (click)="$event.stopPropagation(); runSet({ path: r.path }, idsUnder(r.path).length)"><span class="ci ci-play"></span></button>
+                        <button type="button" class="ib fv-go" [attr.data-run-headed]="r.path" title="Run them headed: the browsers in windows on this screen" (click)="$event.stopPropagation(); runSet({ path: r.path }, idsUnder(r.path).length, true)"><span class="ci ci-browser"></span></button>
                       }
                       @if (r.kind === 'file') { <button type="button" class="ib fv-diff" [attr.data-diff]="r.path" title="Open the file whole" (click)="$event.stopPropagation(); openDiff(r.path)"><span class="ci ci-file-code"></span></button> }
                       @if (r.tally; as t) { <span class="fv-tally" [title]="t.title">{{ t.pass }}/{{ t.all }}</span> }
@@ -269,9 +269,15 @@ const PLAY_MS = 2500;
                     }
                     @if (runError(); as re) { <span class="fv-run-error" [title]="re">Run could not start: {{ re }}</span> }
                     <span class="fv-run-split">
-                      <button type="button" class="fv-run" data-a="run" [disabled]="!!s.playing" [title]="s.playing ? 'Playing since ' + s.playing : 'The runner plays this scenario in a browser (headless) and leaves the evidence here'" (click)="run(s)">
-                        <span class="ci" [class.ci-play]="!s.playing" [class.ci-loading]="!!s.playing" [class.fv-spin]="!!s.playing"></span> {{ s.playing ? 'Playing…' : 'Run' }}
-                      </button>
+                      @if (s.playing && s.stoppable) {
+                        <button type="button" class="fv-run fv-stop" data-a="stop" title="Stop playing it: the agent ends, its browser closes, nothing of this run is kept. Scenarios started with it stop too." (click)="stopRun(s.id)">
+                          <span class="ci ci-debug-stop"></span> Stop
+                        </button>
+                      } @else {
+                        <button type="button" class="fv-run" data-a="run" [disabled]="!!s.playing" [title]="s.playing ? 'Playing since ' + s.playing + ', started in a terminal: stop it there' : 'The runner plays this scenario in a browser (headless) and leaves the evidence here'" (click)="run(s)">
+                          <span class="ci" [class.ci-play]="!s.playing" [class.ci-loading]="!!s.playing" [class.fv-spin]="!!s.playing"></span> {{ s.playing ? 'Playing…' : 'Run' }}
+                        </button>
+                      }
                       <button type="button" class="fv-run fv-run-more" data-a="run-more" [disabled]="!!s.playing" title="More ways to run" aria-haspopup="menu" [attr.aria-expanded]="runMenu()" (click)="runMenu.set(!runMenu())">
                         <span class="ci ci-chevron-down"></span>
                       </button>
@@ -294,7 +300,7 @@ const PLAY_MS = 2500;
                   </div>
                 </div>
 
-                @if (!s.result || (s.status.state === 'changed' && !lastRun())) {
+                @if (!s.result || s.playing || (s.status.state === 'changed' && !lastRun())) {
                   <!-- not played yet, out of sync, or playing now: its steps as the feature file says them, with no run's marks -->
                   <div class="pv-body">
                     <nav class="pv-steps" data-k="steps">
@@ -307,9 +313,20 @@ const PLAY_MS = 2500;
                         </div>
                       }
                       @for (st of steps(); track st.n) {
-                        <div class="pv-step" [attr.data-step]="st.n" [style.display]="st.background && !backgroundOpen() ? 'none' : null" [style.padding-left.px]="st.background ? 18 : null">
+                        @let live = liveState(s, st.n);
+                        <div class="pv-step" [class.on]="live === 'playing'" [class.failed]="live === 'fail'" [attr.data-step]="st.n" [attr.data-live]="live || null" [style.display]="st.background && !backgroundOpen() && live !== 'playing' ? 'none' : null" [style.padding-left.px]="st.background ? 18 : null">
                           <div class="pv-step-head">
                             <span class="pv-twist"></span>
+                            @if (s.playing) {
+                              <span class="pv-live">
+                                @switch (live) {
+                                  @case ('playing') { <span class="ci ci-loading fv-spin" title="The agent is on this step"></span> }
+                                  @case ('pass') { <span class="ci ci-pass-filled fv-pass" title="Passed"></span> }
+                                  @case ('fail') { <span class="ci ci-error fv-fail" title="Failed"></span> }
+                                  @case ('not-played') { <span class="ci ci-circle-slash fv-none" title="Not played"></span> }
+                                }
+                              </span>
+                            }
                             <span class="mono pv-n">{{ pad(st.n) }}</span>
                             <span class="pv-text">
                               @let sp = split(st.text);
@@ -327,7 +344,7 @@ const PLAY_MS = 2500;
                     <div class="pv-stage">
                       <div class="fv-empty">
                         @if (s.playing) {
-                          <p><span class="ci ci-loading fv-spin"></span> Playing: a tester is going through the steps. The result shows here when it is done.</p>
+                          <p><span class="ci ci-loading fv-spin"></span> Playing{{ s.progress?.current ? ': step ' + pad(s.progress!.current!) + ' of ' + pad(s.steps.length) : '' }}. An agent is going through the steps in a browser; each shows here as it is judged, and the run when it is done.</p>
                         } @else {
                           @if (s.status.state === 'changed') {
                             <p data-k="out-of-sync"><span class="ci ci-sync fv-stale"></span> <b>Out of sync</b>: its steps changed since its last run.</p>
@@ -707,7 +724,7 @@ export class FeaturesPage implements OnDestroy {
   protected readonly playing = signal(false);
   /** The Run button's chevron menu: Run headed. */
   protected readonly runMenu = signal(false);
-  /** The menu of the list's Run button: to play headed, all, all headed. */
+  /** The menu of the list's Run all button: headed. */
   protected readonly allMenu = signal(false);
   private playTimer: ReturnType<typeof setInterval> | null = null;
   protected readonly drawer = signal<'none' | 'network' | 'console'>('none');
@@ -1041,10 +1058,10 @@ export class FeaturesPage implements OnDestroy {
   private readonly closeRunMenu = (e: PointerEvent) => { if (!(e.target as Element).closest('.fv-run-split')) { this.runMenu.set(false); this.allMenu.set(false); } };
 
   /** Plays the scenario through the server, headed: its browser in a window; the 2 s reading shows it playing, then its result. */
-  protected run(s: Scenario, headed = false) { return this.runSet({ ids: [s.id] }, 1, headed); }
+  protected run(s: Scenario, headed = false) { return this.runSet({ id: s.id }, 1, headed); }
 
-  /** The runner plays a set: some scenarios (one, a file's, a folder's), the ones to play, or all. More than a few is asked about first: each takes an agent some minutes. */
-  protected async runSet(which: { ids?: string[]; toPlay?: boolean; all?: boolean }, count: number, headed = false) {
+  /** The runner plays one scenario, or every scenario of a feature file or a folder ('' is all). More than a few is asked about first: each takes an agent some minutes. */
+  protected async runSet(which: { id?: string; path?: string }, count: number, headed = false) {
     this.runMenu.set(false);
     this.allMenu.set(false);
     this.runError.set(null);
@@ -1053,9 +1070,22 @@ export class FeaturesPage implements OnDestroy {
     try { await this.api.play(which, headed); } catch (e) { this.runError.set((e as Error).message); window.alert('Run could not start: ' + (e as Error).message); return; }
     await this.load();
   }
+  /** A step while its scenario is played: judged (pass, fail, not-played), the one the agent is on, or not reached yet (''). */
+  protected liveState(s: Scenario, n: number): 'pass' | 'fail' | 'not-played' | 'playing' | '' {
+    if (!s.playing) return '';
+    const judged = s.progress?.steps.find((p) => p.n === n);
+    return judged ? judged.status : s.progress?.current === n ? 'playing' : '';
+  }
   /** The scenarios of a feature file, or of every file under a folder. */
   protected idsUnder(path: string): string[] {
     return (this.info()?.scenarios ?? []).filter((s) => s.file === path || s.file.startsWith(path + '/')).map((s) => s.id);
+  }
+  protected readonly anyStoppable = computed(() => (this.info()?.scenarios ?? []).some((s) => !!s.playing && s.stoppable));
+  /** Stops the run of one scenario (with what was started beside it), or everything the viewer started. */
+  protected async stopRun(id?: string) {
+    this.runError.set(null);
+    try { await this.api.stop(id); } catch (e) { this.runError.set((e as Error).message); }
+    await this.load();
   }
   protected readonly anyPlaying = computed(() => (this.info()?.scenarios ?? []).some((s) => !!s.playing));
 
@@ -1114,7 +1144,7 @@ export class FeaturesPage implements OnDestroy {
   };
   protected host = (u: string) => { try { return new URL(u).host; } catch { return ''; } };
   protected pathOf = (u: string) => { try { const x = new URL(u); return x.pathname + x.search; } catch { return u; } };
-  protected playCommand = (s: Scenario) => `${s.play.dir ? `cd ${s.play.dir} && ` : ''}e2e-tester run ${s.play.id}`;
+  protected playCommand = (s: Scenario) => `verdict run ${s.file}:${s.line}`;
   protected readonly copiedCmd = signal<string | null>(null);
   protected async copy(text: string) {
     try { await navigator.clipboard.writeText(text); this.copiedCmd.set(text); setTimeout(() => this.copiedCmd.set(null), 1500); } catch { /* no clipboard */ }

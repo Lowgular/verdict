@@ -44,7 +44,7 @@ e2e-tester status         # 4 commits of code since the last sync; 2 scenarios t
 e2e-tester sync           # the tester edits the feature files to match the code, and says what it did
 verdict view              # the scenarios now new or changed, and the report of the sync
 git commit -am "Sync the feature files"
-verdict run               # plays only what is to play
+verdict run --to-play     # plays only what is to play
 verdict view              # the runs; pin notes, say what is wrong, accept or reject them
 verdict notes export      # the accepted notes, as a brief for a coding agent or a ticket
 ```
@@ -67,10 +67,9 @@ Run it in a project (or in a folder of feature files). It serves `http://127.0.0
   which scenario and why, what is to play again, and what was merged, with the tickets the messages name.
 - **Notes** (right): click the picture to pin one. See [Notes](#notes).
 - **Run**: the runner plays scenarios, and the list shows them playing until their runs are there.
-  - In the list's title: **Run N** plays what is to play; its chevron has the same headed, **Run all**, and
-    Run all headed.
-  - On a row of the list (hover): ▶ runs that scenario, or every scenario of that feature file or folder; the
-    window icon beside it runs them headed.
+  - In the list's title: **Run all**; its chevron, Run all headed.
+  - On a folder's or a feature file's row (hover): ▶ runs every scenario in it, as `verdict run <path>` does;
+    the window icon beside it runs them headed.
   - Above the player: **Run** plays the open scenario; its chevron, Run headed.
 
   Headless is the default; headed shows each person's browser in a window on this screen. More than three
@@ -79,26 +78,30 @@ Run it in a project (or in a folder of feature files). It serves `http://127.0.0
 ## The runner: `verdict run`
 
 ```sh
-verdict run                          # what is to play: new scenarios and changed ones
-verdict run login                    # a feature's scenarios (or login.feature)
-verdict run login/a-wrong-password   # one scenario, by the start of its name
-verdict run --all                    # every scenario
-verdict run login --headed           # with the browsers in windows on this screen
+verdict run                               # every scenario
+verdict run features/admin                # every scenario of the feature files in a folder
+verdict run features/login.feature        # one file's scenarios
+verdict run features/login.feature:12     # the one scenario that line is in
+verdict run features/login.feature --headed      # with the browsers in windows on this screen
+verdict run --parallel 5                  # five scenarios at a time (default 3)
+verdict run --to-play                     # only new and changed scenarios
 ```
 Plays scenarios of the feature files against the running app and leaves a run of each. Run it where you would
-run `verdict view`: in the repository, or in the folder of an `app.md`. With nothing named it plays **what is to
-play**: the scenarios with no run of their steps as they are, and the ones a sync asked to play again
-(`verdict status` lists them); `--all` plays every scenario. The feature files are the golden behaviour;
+run `verdict view`: in the repository, or in the folder of an `app.md`. Which scenarios is said by where
+they are, as a path from the folder you are in: nothing is every scenario, a folder every scenario of the
+feature files in it and below it, a feature file its scenarios, `<file>.feature:<line>` the one scenario that
+line is in. `--to-play` keeps, of those, the ones with no run of their steps as they are and the ones a sync
+asked to play again (`verdict status` lists them). The feature files are the golden behaviour;
 `app.md` beside them says how to play them: where, the people (a table whose first column is `` `login` ``)
 and how to set a scene up.
 
-- One headless Claude Code tester per scenario, a few at a time (`--parallel`), each with **a browser per
+- One headless Claude Code agent per scenario, three at a time (`--parallel <n>` for another number), each with **a browser per
   person** of `app.md` — Playwright's MCP server (pinned), isolated, each recording its own
   trace — so "keith.ryan, in another browser, sees nothing of it" is played in keith.ryan's own session, in his
   own trace. Each step is a group in that trace. `--video` records a video of each browser too; `--headed` shows
   each browser in a window while it plays (the viewer's Run has it under its chevron: Run headed).
-- `list` plays a feature's scenarios; `list/a-draft` the scenario whose name starts so; `--tag core` (or
-  `@open`, any tag) the scenarios with it. `--dry-run` prints each tester's brief, command and browsers.
+- `--tag core` (or `@open`, any tag) keeps the scenarios with it. `--dry-run` prints each agent's brief, command
+  and browsers, and plays nothing.
 - Each scenario leaves a run, in the folder verdict gives it (`.verdict/runs/<checksum>/`):
 
 ```

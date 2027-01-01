@@ -18,7 +18,8 @@ import { featureFiles, playOf, readScenarios, resolveFeaturesDir } from './featu
 import { exportNotes } from './notes/export.mjs';
 import { callsModel } from './calls.mjs';
 import { traceEntry, traceModel } from './trace.mjs';
-import { featureNotesPath, readProject, toPlay, verdictRoot } from './status.mjs';
+import { featureNotesPath, readProject, verdictRoot } from './status.mjs';
+import { progressOf } from './progress.mjs';
 import { createRunsStore } from './runs/index.mjs';
 import { makeBaseline, readScreens, restoreBaseline } from './pictures.mjs';
 import { publishBaseline, sourceOf, unpublishBaseline } from './source.mjs';
@@ -278,6 +279,8 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
 
   /** The scenarios the Run button is playing now: id -> when it started. */
   const playingNow = new Map();
+  /** The runner's process of each: what Stop ends. A scenario played from a terminal has none here. */
+  const runners = new Map();
   // the runs store, open once; a shared one is asked every minute for the runs others left, and says once when it cannot be
   const runsStore = has.features ? createRunsStore(config, { root: verdictRoot(featuresDir), featuresDir }) : null;
   let told = '';
@@ -320,7 +323,8 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
    *   GET  /api/features             the feature files, every scenario with its steps, its state (new, changed,
    *                                  played) and its run; the report of the tester's last sync
    *   GET  /api/features/file?file=  a feature file's lines
-   *   POST /api/features/play        { id | ids | toPlay | all, headed? }: the runner plays them (runner/, its own process)
+   *   POST /api/features/play        { id | path, headed? }: the runner plays a scenario, or those of a file or folder (runner/, its own process)
+   *   POST /api/features/stop        { id? }: stops the runner playing it (or every runner started here)
    *   GET  /api/features/calls?run=  what its tester asked the browsers to do
    *   GET  /api/features/trace?run=&person=   a person's trace; /trace/file?…&entry= one file of it
    *   GET  /api/features/notes/export?state=  the notes as a brief for whoever fixes them
@@ -328,23 +332,37 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
    */
   async function featuresApi(req, res, parts, only) {
     const q = new URL(req.url, 'http://127.0.0.1').searchParams;
+    if (parts.length === 1 && parts[0] === 'stop') {
+      only('POST');
+      // { id }: the runner playing that scenario is told to stop, and with it what it plays beside it (a file's
+      // or a folder's scenarios started together); no id: every runner started here
+      const { id } = await json(req);
+      const which = new Set(id != null ? [runners.get(id)].filter(Boolean) : runners.values());
+      if (!which.size) throw new HttpError(409, id != null ? 'It is not playing, or was not started here' : 'Nothing started here is playing');
+      for (const child of which) child.kill('SIGTERM');
+      return send(res, 202, { stopped: [...runners].filter(([, c]) => which.has(c)).map(([sid]) => sid) });
+    }
     if (parts.length === 1 && parts[0] === 'play') {
       only('POST');
-      // which: { id } one scenario, { ids } several (a file's, a folder's), { toPlay } the new and changed ones, { all }
-      const { id, ids, all, toPlay: due, headed } = await json(req);
+      // which: { id } one scenario, or { path } a feature file or a folder of them ('' is everything), as the command takes it
+      const { id, path: where, headed } = await json(req);
       const p = projectNow();
-      const asked = all ? p.scenarios : due ? toPlay(p) : (ids ?? (id ? [id] : [])).map((x) => p.scenarios.find((sc) => sc.id === x));
-      if (asked.some((sc) => !sc)) throw new HttpError(404, 'No such scenario');
+      const under = String(where ?? '').replace(/^\.?\/+|\/+$/g, '');
+      if (under.split('/').includes('..')) throw new HttpError(404, 'No such path');
+      const asked = id != null ? p.scenarios.filter((sc) => sc.id === id) : p.scenarios.filter((sc) => !under || sc.file === under || sc.file.startsWith(under + '/'));
+      if (!asked.length) throw new HttpError(404, id != null ? 'No such scenario' : 'No scenarios there');
       const chosen = asked.filter((sc) => !playingNow.has(sc.id));
-      if (!chosen.length) throw new HttpError(409, asked.length ? 'It is playing already' : 'Nothing is to play');
-      // the runner (runner/run.mjs) as its own process, one per app.md's folder; what it says goes to the terminal the viewer runs in
+      if (!chosen.length) throw new HttpError(409, 'It is playing already');
+      // the runner (runner/run.mjs) as its own process, one per app.md's folder, told where the scenarios are:
+      // a scenario as <file>.feature:<line>. What it says goes to the terminal the viewer runs in.
       const groups = new Map();
-      for (const sc of chosen) { const play = playOf(sc, featuresDir); groups.set(play.dir, [...(groups.get(play.dir) ?? []), { sc, play }]); }
+      for (const sc of chosen) { const dir = playOf(sc, featuresDir).dir; groups.set(dir, [...(groups.get(dir) ?? []), sc]); }
       const started = new Date().toISOString();
       for (const [dir, group] of groups) {
-        const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), 'run', ...group.map((g) => g.play.id), ...(headed ? ['--headed'] : [])], { cwd: path.join(featuresDir, dir), stdio: 'inherit' });
-        for (const g of group) playingNow.set(g.sc.id, started);
-        const done = () => { for (const g of group) playingNow.delete(g.sc.id); projectAt = 0; runsAt = 0; };
+        const paths = group.map((sc) => `${path.join(featuresDir, sc.file)}:${sc.line}`);
+        const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), 'run', ...paths, ...(headed ? ['--headed'] : [])], { cwd: path.join(featuresDir, dir), stdio: 'inherit' });
+        for (const sc of group) { playingNow.set(sc.id, started); runners.set(sc.id, child); }
+        const done = () => { for (const sc of group) { playingNow.delete(sc.id); runners.delete(sc.id); } projectAt = 0; runsAt = 0; };
         child.on('exit', done);
         child.on('error', done);
       }
@@ -353,6 +371,8 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     if (parts.length === 0) {
       only('GET');
       const p = projectNow(true);
+      // what is played now: started here (the Run buttons) or by `verdict run` in a terminal, each in its begun folder
+      const live = new Map((p.store.live?.() ?? []).map((l) => [l.id, l]));
       const scenarios = p.scenarios.map((s) => {
         const r = s.run?.result ?? null;
         let n = 0;
@@ -360,7 +380,9 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
         return {
           id: s.id, feature: s.feature, file: s.file, name: s.name, line: s.line, tags: s.tags, rule: s.rule, checksum: s.checksum,
           steps: [...s.background.map((st) => step(st, true)), ...s.steps.map((st) => step(st, false))],
-          playing: playingNow.get(s.id) ?? null, status: s.status, play: playOf(s, featuresDir),
+          playing: playingNow.get(s.id) ?? live.get(s.id)?.started ?? null,
+          stoppable: runners.has(s.id),
+          progress: live.has(s.id) ? progressOf(live.get(s.id).dir, s.background.length + s.steps.length) : null, status: s.status, play: playOf(s, featuresDir),
           result: r && {
             key: s.run.key, verdict: r.verdict ?? null, summary: r.summary ?? '', started: r.started ?? null, finished: r.finished ?? null,
             steps: Array.isArray(r.steps) ? r.steps : [], traceFiles: p.store.files(s.run, 'trace', '.zip'),

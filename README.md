@@ -1,11 +1,21 @@
 # verdict
 
-**See a project's feature files and how each scenario went when a tester played it; pin notes on what you see,
-and hand them to whoever fixes it.**
+**See a project's feature files and how each scenario went when an agent played it in a real browser; pin notes
+on what you see, and hand them to whoever fixes it.**
 
-verdict is a viewer and a place for notes. It plays nothing, writes no scenario and reads no git: a tester does
-all of that (its own tool, [`e2e-tester`](../e2e-tester)) and leaves its runs through `verdict runs`. Every
-scenario is in one of three states, worked out from the runs that are there:
+verdict is two things, kept apart in the code and on the command line:
+
+| | | |
+| --- | --- | --- |
+| **The viewer** | `verdict view`, `status`, `scenarios`, `runs`, `notes` | Shows the feature files, the runs and the notes. Starts no agent, needs no model. `server/`, `src/` |
+| **The runner** | `verdict run` | An agent plays scenarios in real browsers and leaves a run of each. Needs a coding agent (Claude Code by default). `runner/` |
+
+The viewer's Run buttons start the runner as its own process; the runner hands its runs to the viewer's side
+through `verdict runs begin` and `runs commit`, so a run is always kept under what the viewer looks for.
+Neither writes a scenario or reads git to decide anything: writing scenarios and keeping them in step with
+the code is another tool's ([`e2e-tester`](../e2e-tester): its `spec` and `sync`).
+
+Every scenario is in one of three states, worked out from the runs that are there:
 
 - **new**: never played;
 - **changed**: played, but with other steps. Its run is still shown, with the steps that differ;
@@ -34,7 +44,7 @@ e2e-tester status         # 4 commits of code since the last sync; 2 scenarios t
 e2e-tester sync           # the tester edits the feature files to match the code, and says what it did
 verdict view              # the scenarios now new or changed, and the report of the sync
 git commit -am "Sync the feature files"
-e2e-tester run            # plays only what is to play
+verdict run               # plays only what is to play
 verdict view              # the runs; pin notes, say what is wrong, accept or reject them
 verdict notes export      # the accepted notes, as a brief for a coding agent or a ticket
 ```
@@ -56,8 +66,150 @@ Run it in a project (or in a folder of feature files). It serves `http://127.0.0
 - **Last sync** (under the tree): the report the tester left of its last sync, as it wrote it: what it did to
   which scenario and why, what is to play again, and what was merged, with the tickets the messages name.
 - **Notes** (right): click the picture to pin one. See [Notes](#notes).
-- **Run**, when `VERDICT_TESTER` is set (a command, the scenario's id added to it: `VERDICT_TESTER="e2e-tester
-  run"`): the tester plays the open scenario. Without it the viewer shows the command to play it.
+- **Run**: the runner plays scenarios, and the list shows them playing until their runs are there.
+  - In the list's title: **Run N** plays what is to play; its chevron has the same headed, **Run all**, and
+    Run all headed.
+  - On a row of the list (hover): ▶ runs that scenario, or every scenario of that feature file or folder; the
+    window icon beside it runs them headed.
+  - Above the player: **Run** plays the open scenario; its chevron, Run headed.
+
+  Headless is the default; headed shows each person's browser in a window on this screen. More than three
+  scenarios are asked about first. What the agents say goes to the terminal `verdict view` runs in.
+
+## The runner: `verdict run`
+
+```sh
+verdict run                          # what is to play: new scenarios and changed ones
+verdict run login                    # a feature's scenarios (or login.feature)
+verdict run login/a-wrong-password   # one scenario, by the start of its name
+verdict run --all                    # every scenario
+verdict run login --headed           # with the browsers in windows on this screen
+```
+Plays scenarios of the feature files against the running app and leaves a run of each. Run it where you would
+run `verdict view`: in the repository, or in the folder of an `app.md`. With nothing named it plays **what is to
+play**: the scenarios with no run of their steps as they are, and the ones a sync asked to play again
+(`verdict status` lists them); `--all` plays every scenario. The feature files are the golden behaviour;
+`app.md` beside them says how to play them: where, the people (a table whose first column is `` `login` ``)
+and how to set a scene up.
+
+- One headless Claude Code tester per scenario, a few at a time (`--parallel`), each with **a browser per
+  person** of `app.md` — Playwright's MCP server (pinned), isolated, each recording its own
+  trace — so "keith.ryan, in another browser, sees nothing of it" is played in keith.ryan's own session, in his
+  own trace. Each step is a group in that trace. `--video` records a video of each browser too; `--headed` shows
+  each browser in a window while it plays (the viewer's Run has it under its chevron: Run headed).
+- `list` plays a feature's scenarios; `list/a-draft` the scenario whose name starts so; `--tag core` (or
+  `@open`, any tag) the scenarios with it. `--dry-run` prints each tester's brief, command and browsers.
+- Each scenario leaves a run, in the folder verdict gives it (`.verdict/runs/<checksum>/`):
+
+```
+result.json          the verdict (pass, fail, blocked), a summary, and per step: pass, fail or not-played,
+                     what the page showed, who it was about, how (page, api, db), its frame and its time
+steps/<n>.png        a frame per step, of the window of the person the step is about
+trace/<person>.zip   each person's Playwright trace: every action, the page before and after, a group per step
+video/<person>.webm  with --video: each person's browser, from first page to close
+agent.log            what the tester said
+```
+
+The browsers open at 1280 × 720; `VERDICT_VIEWPORT=1920x1080` (in the project's `.env`) gives another size. A frame is a
+picture of that window, so its size decides how big the pictures are and how readable when shown small.
+
+The tester judges what a step means, not its wording, when `app.md` says the build may word things its own
+way; it changes nothing in the app, and writes to its database only where `app.md` says (backdating).
+
+
+### Environments and their guard
+
+A repo that plays on more than one place (local, local against staging's API, staging, prod) keeps them in
+`.verdict/environments.json`, found in the features folder or any folder above it. `app.md` and the feature
+files then never name a host: they use tokens, `{{app}}`, `{{api}}`, `{{mailhog}}`… (`{{ name() }}` for a value the
+environment works out, such as a payment code: for now the token's fixed value), filled from the
+environment the run plays on. A token the environment does not have stops the run before it starts.
+`.verdict/app.md`, beside `environments.json`, says what every scenario of the repository needs on every environment;
+a run reads it before the page's own `app.md`, and a change to it puts every result out of date.
+
+A step can use a value from earlier in the scenario by referring back: to the step it came from (`the courier from
+step "I choose the cheapest courier"`), or to its label and page (`the "Numer zamówienia" from "Potwierdzenie
+zamówienia"`); no step saves it, and the tester uses exactly that value. In a check's table a quoted value must
+appear exactly as written; an unquoted one matches by meaning (2 kg is 2,00 kg).
+
+```json
+{
+  "default": "staging",
+  "environments": {
+    "staging": {
+      "tokens": { "app": "https://staging-epaka.pl", "api": "https://api.staging-epaka.pl/v1" },
+      "notes": "Test data only; what a run creates stays.",
+      "guard": { "block": ["https://www.epaka.pl"], "skip": ["tester"] }
+    },
+    "prod": {
+      "tokens": { "app": "https://www.epaka.pl" },
+      "guard": { "only": ["readonly"], "confirm": true, "block": ["https://*.staging-epaka.pl"] }
+    }
+  }
+}
+```
+
+The guard is enforced by verdict, not asked of the tester:
+
+- `skip`: scenarios with one of these tags do not run there; `only`: only scenarios with one of these run.
+  Held-back scenarios are listed, and a run where every scenario is held back stops.
+- `confirm`: a real run needs `--confirm <name>`, the environment's name typed again.
+- `block` / `allow`: origins (`https://host`, `https://*.host`) the browsers may not request / the only
+  ones they may; given to Playwright's MCP server, which fails such requests. The app's own address must pass
+  it, so `--url https://www.epaka.pl` on staging stops at once. It keeps a run from wandering into the wrong
+  place; it is not a security boundary (the tester's shell is not behind it).
+
+`--env` picks the environment (remembered in `./verdict.json` once a run is let through), else the
+remembered one, else `default`. `--url` overrides `{{app}}` for one run. Each `result.json` gets the
+environment's name and address.
+
+### Secrets: logins the tester uses but never sees
+
+Logins and passwords go in `.verdict/.env` (every environment) and `.verdict/.env.<environment>` (one), beside
+`environments.json` and kept out of git. The tester is told only their names and writes `$NAME$` where a
+value goes, in a step (`When the staff logs in as "$ACP_LOGIN$" with "$ACP_PASSWORD$"`) or an address.
+
+- verdict starts the browser behind its own proxy (`runner/mcp-secrets.mjs`): `$NAME$` in a tool call
+  becomes the value on the way to the browser, and every form of every value (as typed, URL-encoded,
+  JSON-escaped, a basic-auth header) becomes `$NAME$` again in everything that comes back. A page that shows
+  a password back shows the tester `$PANEL_PASSWORD$`.
+- A site behind basic auth: `"browser": { "httpCredentials": { "origin": "{{mailhog}}", "username":
+  "$MAILHOG_USER$", "password": "$MAILHOG_PASSWORD$" } }` in the environment; the proxy fills the browser's
+  config, the tester just opens the address.
+- The trace, `result.json` and `agent.log` are scrubbed the same way before they are kept.
+- Pictures cannot be scrubbed, so with secrets the frames are saved but not sent to the tester; an
+  environment where the tester must see the page sets `"browser": { "images": "allow" }`.
+- A scenario whose steps name a secret the environment does not have is held back, saying which and where
+  to put it.
+
+It keeps values out of the tester's context and out of the evidence; it is not a sandbox: the tester's shell
+can read files, which its brief forbids for `.verdict/.env*`.
+
+### The agent is a setting
+
+The coding agent the runner's agents run on is a harness: one POSIX shell script of [`runner/harness/`](runner/harness/README.md), so
+verdict is tied to none of them and a harness needs no Node.js.
+
+| | |
+| --- | --- |
+| `VERDICT_HARNESS` unset | `runner/harness/claude.sh`: Claude Code, headless (`claude -p`) |
+| `VERDICT_HARNESS=<name>` | `runner/harness/<name>.sh` |
+| `VERDICT_HARNESS=<path>` | a script of your own that keeps [the contract](runner/harness/README.md) |
+
+Its traces can go to LangSmith, set per person in `.verdict/.env.harness` beside `environments.json` (kept out of
+git: verdict hands every variable in it to the harness and offers none to the tester), or in the environment:
+
+| | |
+| --- | --- |
+| `VERDICT_LANGSMITH_AGENT=<agent>` | switches tracing on: the LangSmith agent the traces go to (the team's, the same for everyone) |
+| `VERDICT_LANGSMITH_PROJECT=<project>` | instead, in a project-based workspace |
+| `VERDICT_LANGSMITH_API_KEY=<key>` | the person's own key (else `LANGSMITH_API_KEY`, else a `langsmith auth login` on the machine) |
+| `VERDICT_LANGSMITH_ENDPOINT=<url>` | the server, for EU accounts `https://eu.api.smith.langchain.com` (else `LANGSMITH_ENDPOINT`, else US) |
+
+`runner/harness/claude.sh` then loads LangSmith's Claude Code plugin for the agents only, so the person's own Claude Code
+sessions stay untraced, and each tester's trace carries its scenario, environment and app as metadata. Once per
+machine: `claude plugin marketplace add langchain-ai/langsmith-claude-code-plugins` (a copy of the plugin; it installs
+nothing); a run says so when it is missing.
 
 ## Runs, and when one is out of date
 
@@ -109,7 +261,7 @@ the Supabase project: it is for people you trust with it.
 Runs beside the feature files are read where they are until adopted, their checksum taken from the step texts
 their tester wrote down.
 
-## For a tester
+## For another tool
 
 ```
 verdict status [--json]                   which scenarios are to play; exit 1 when some are
@@ -256,17 +408,32 @@ folder here are listed as skipped; nothing old is changed or removed.
 
 ```
 bin/cli.mjs          the command
+
+the viewer
 server/features.mjs  the feature files read (a small Gherkin reader) and a scenario's checksum
 server/status.mjs    the project: each scenario's state and run, the last sync's report; the commands
 server/runs/         where the runs are kept: the interface, the file adapter, the shared one (Supabase Storage)
 server/notes/        where the notes are kept: the file and Supabase adapters; export.mjs the brief
-server/server.mjs    the local server of the viewer
+server/server.mjs    the local server of the viewer; its play endpoint starts the runner as a process
 server/code/         view code: the snapshots and the node picker
-src/                 the viewer (Angular): src/app/features/ the scenarios, src/app/ui/, src/app/code/
+src/                 the app (Angular): src/app/features/ the scenarios, src/app/ui/, src/app/code/
+
+the runner
+runner/run.mjs          verdict run: an agent per scenario, its browsers, the run handed to the viewer's side
+runner/verdict.mjs      the only way the runner reaches the viewer's side: verdict's own commands
+runner/agent.mjs        starts an agent on a harness; runner/harness/ the harnesses, each one shell script
+runner/browser.mjs      a browser per person (Playwright's MCP server), each recording a trace
+runner/mcp-secrets.mjs  the proxy that keeps logins out of the agent's sight
+runner/briefs/          what the agent is told: features.md
+server/environments.mjs, server/secrets.mjs   the project's .verdict/environments.json and .env.<environment>
+
 supabase/schema.sql  the tables of the supabase adapter
-test/                npm test
+test/                npm test (runner.test.mjs: the runner, with a stand-in for the agent)
 later/               see below
 ```
+
+`artifacts/`, `briefs/`, `harness/` and `examples/` at the top are from before the runner had its own folder:
+nothing uses them, and they are to be deleted.
 
 ## In `later/`
 

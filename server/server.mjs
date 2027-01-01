@@ -18,7 +18,7 @@ import { featureFiles, playOf, readScenarios, resolveFeaturesDir } from './featu
 import { exportNotes } from './notes/export.mjs';
 import { callsModel } from './calls.mjs';
 import { traceEntry, traceModel } from './trace.mjs';
-import { featureNotesPath, readProject, verdictRoot } from './status.mjs';
+import { featureNotesPath, readProject, toPlay, verdictRoot } from './status.mjs';
 import { createRunsStore } from './runs/index.mjs';
 import { makeBaseline, readScreens, restoreBaseline } from './pictures.mjs';
 import { publishBaseline, sourceOf, unpublishBaseline } from './source.mjs';
@@ -184,7 +184,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     // /api/config: who is reviewing and where the notes are kept. Never the Supabase address or key.
     if (parts.length === 1 && parts[0] === 'config') {
       only('GET');
-      return send(res, 200, { reviewer: config.reviewer, tester: !!config.tester, notes: notes.kind, ...(has.features && featureNotesFile ? { notesFile: path.relative(featuresDir, featureNotesFile) } : {}), view, views: has });
+      return send(res, 200, { reviewer: config.reviewer, notes: notes.kind, ...(has.features && featureNotesFile ? { notesFile: path.relative(featuresDir, featureNotesFile) } : {}), view, views: has });
     }
     if (has.code && parts[0] === 'code') return codeApi(req, res, parts.slice(1), only);
     if (has.features && parts[0] === 'features') return featuresApi(req, res, parts.slice(1), only);
@@ -320,7 +320,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
    *   GET  /api/features             the feature files, every scenario with its steps, its state (new, changed,
    *                                  played) and its run; the report of the tester's last sync
    *   GET  /api/features/file?file=  a feature file's lines
-   *   POST /api/features/play        { id, headed? }: the tester plays the scenario (VERDICT_TESTER, run in its folder)
+   *   POST /api/features/play        { id | ids | toPlay | all, headed? }: the runner plays them (runner/, its own process)
    *   GET  /api/features/calls?run=  what its tester asked the browsers to do
    *   GET  /api/features/trace?run=&person=   a person's trace; /trace/file?…&entry= one file of it
    *   GET  /api/features/notes/export?state=  the notes as a brief for whoever fixes them
@@ -330,20 +330,25 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     const q = new URL(req.url, 'http://127.0.0.1').searchParams;
     if (parts.length === 1 && parts[0] === 'play') {
       only('POST');
-      const { id, headed } = await json(req);
-      if (!config.tester) throw new HttpError(409, 'No tester is set: VERDICT_TESTER in .env is the command that plays a scenario');
-      const s = projectNow().scenarios.find((x) => x.id === id);
-      if (!s) throw new HttpError(404, 'No such scenario');
-      if (playingNow.has(id)) throw new HttpError(409, 'It is playing already');
-      const play = playOf(s, featuresDir);
-      // the tester's own command, the scenario added to it; what it says goes to the terminal the viewer runs in
-      const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
-      const child = spawn('/bin/sh', ['-c', `${config.tester} ${quote(play.id)}${headed ? ' --headed' : ''}`], { cwd: path.join(featuresDir, play.dir), stdio: 'inherit' });
-      playingNow.set(id, new Date().toISOString());
-      const done = () => { playingNow.delete(id); projectAt = 0; runsAt = 0; };
-      child.on('exit', done);
-      child.on('error', done);
-      return send(res, 202, { playing: playingNow.get(id) });
+      // which: { id } one scenario, { ids } several (a file's, a folder's), { toPlay } the new and changed ones, { all }
+      const { id, ids, all, toPlay: due, headed } = await json(req);
+      const p = projectNow();
+      const asked = all ? p.scenarios : due ? toPlay(p) : (ids ?? (id ? [id] : [])).map((x) => p.scenarios.find((sc) => sc.id === x));
+      if (asked.some((sc) => !sc)) throw new HttpError(404, 'No such scenario');
+      const chosen = asked.filter((sc) => !playingNow.has(sc.id));
+      if (!chosen.length) throw new HttpError(409, asked.length ? 'It is playing already' : 'Nothing is to play');
+      // the runner (runner/run.mjs) as its own process, one per app.md's folder; what it says goes to the terminal the viewer runs in
+      const groups = new Map();
+      for (const sc of chosen) { const play = playOf(sc, featuresDir); groups.set(play.dir, [...(groups.get(play.dir) ?? []), { sc, play }]); }
+      const started = new Date().toISOString();
+      for (const [dir, group] of groups) {
+        const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), 'run', ...group.map((g) => g.play.id), ...(headed ? ['--headed'] : [])], { cwd: path.join(featuresDir, dir), stdio: 'inherit' });
+        for (const g of group) playingNow.set(g.sc.id, started);
+        const done = () => { for (const g of group) playingNow.delete(g.sc.id); projectAt = 0; runsAt = 0; };
+        child.on('exit', done);
+        child.on('error', done);
+      }
+      return send(res, 202, { playing: started, scenarios: chosen.map((sc) => sc.id) });
     }
     if (parts.length === 0) {
       only('GET');
@@ -366,7 +371,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
       return send(res, 200, {
         name: NAME, run: folder.run, facts: folder.facts, dir: featuresDir, within: folder.runDir ? path.relative(folder.runDir, featuresDir) : '',
         url: readSettings(featuresDir).url, files: p.files, scenarios, orphans: p.orphans,
-        runs: { store: p.store.kind, where: p.store.where }, tester: !!config.tester, sync: p.sync,
+        runs: { store: p.store.kind, where: p.store.where }, sync: p.sync,
       });
     }
     if (parts.length === 1 && parts[0] === 'file') {

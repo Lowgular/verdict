@@ -1,24 +1,30 @@
 #!/usr/bin/env node
-// The one command (package.json "bin"). Everything is about the folder it is run in:
-//   <name> artifacts ui   makes the pictures (artifacts/)
-//   <name> view ui        serves the viewer over them (server/)
-//   <name> notes push|pull, <name> import ui-review   move notes and older pictures (server/notes/, server/old-layout.mjs)
+// The one command (package.json "bin"). Everything is about the folder it is run in. Two parts, kept apart:
+//   the viewer (server/, src/)   view, status, scenarios, runs, notes: shows what there is, starts no agent
+//   the runner (runner/)         run: an agent plays scenarios in real browsers and leaves their runs
 import path from 'node:path';
 import { parseArgs } from '../server/args.mjs';
 import { DEFAULT_PORT, NAME, readConfig, ROOT, usageError, VERSION } from '../server/config.mjs';
 
-const usage = () => `${NAME} — see a project's feature files and the runs a tester left of their scenarios; pin notes on what you
-see, and hand them to whoever fixes it. It plays nothing itself and reads no git: a tester (its own tool)
-leaves the runs, through \`${NAME} runs\`, and says what it synced.
+const usage = (RUN_HELP) => `${NAME} — see a project's feature files and the runs of their scenarios, pin notes on what you see, and play
+the scenarios. Two parts: the viewer shows and starts no agent; the runner is an agent in real browsers.
 
-Usage:
+The viewer
   ${NAME} view [--port <n>]                 the feature files, their runs, your notes
   ${NAME} status [--json]                   which scenarios are to play
-  ${NAME} scenarios [--to-play] [--json]    every scenario with its words, its checksum and its state (for a tester)
+  ${NAME} scenarios [--to-play] [--json]    every scenario with its words, its checksum and its state
   ${NAME} runs [--json] | runs begin <scenario id> | runs commit <folder> | runs adopt
   ${NAME} runs push [--dry-run] [--force] | runs pull
   ${NAME} notes export [--state <state>] [--json]
   ${NAME} view features | view ui | view code    one of the three views alone (view ui, view code: see the README)
+
+The runner
+  ${NAME} run                               plays what is to play: new scenarios and changed ones
+  ${NAME} run <feature | scenario>…         only these (login, login.feature, login/a-wrong-password)
+  ${NAME} run --all                         every scenario
+  ${NAME} run … --headed                    with the browsers in windows on this screen (headless by default)
+  ${NAME} run … [--tag <tag>] [--env <name> | --url <address>] [--parallel <n>] [--model <model>] [--video] [--dry-run]
+
   ${NAME} --help | --version
 
 view
@@ -65,8 +71,12 @@ notes
     --json            as JSON
   notes push | pull   the notes on pictures (view ui), between ./notes.json and the table ui_notes
 
-The Run button of the viewer runs VERDICT_TESTER (a command, the scenario's id added to it) in the folder of the
-scenario's app.md; without it the viewer shows runs and starts none.
+run (the runner)
+${RUN_HELP}
+  The agent runs on a harness (runner/harness/README.md): Claude Code by default, VERDICT_HARNESS for another.
+  The project's own settings are in its .verdict/ folder: app.md, environments.json, .env.<environment>
+  (secrets, never in git), .env.harness. VERDICT_VIEWPORT=<width>x<height> is the browsers' window (1280x720).
+  The viewer's Run buttons start this command; what the agents say goes to the terminal the viewer runs in.
 `;
 
 function fail(message) {
@@ -158,11 +168,13 @@ async function importOld(args) {
 const [command, kind, ...args] = process.argv.slice(2);
 const all = process.argv.slice(2);
 if (!command || ['--help', '-h', 'help'].includes(command) || all.includes('--help') || all.includes('-h')) {
-  console.log(usage());
+  import('../runner/run.mjs').then((m) => console.log(usage(m.RUN_HELP)), failed);
 } else if (command === '--version' || command === '-v') {
   console.log(VERSION);
 } else if (command === 'status' || command === 'scenarios') {
   import('../server/status.mjs').then((m) => m.statusCommand(all.slice(1), process.cwd(), { scenarios: command === 'scenarios' })).then((code) => { process.exitCode = code ?? 0; }, failed);
+} else if (command === 'run') {
+  import('../runner/run.mjs').then((m) => m.run(all.slice(1))).then((code) => { process.exitCode = code ?? 0; }, failed);
 } else if (command === 'runs') {
   import('../server/status.mjs').then((m) => m.runsCommand(all.slice(1))).then((code) => { process.exitCode = code ?? 0; }, failed);
 } else if (command === 'view' && (kind === 'ui' || kind === 'code' || kind === 'features')) {
@@ -180,5 +192,5 @@ if (!command || ['--help', '-h', 'help'].includes(command) || all.includes('--he
 } else if (command === 'import') {
   fail(`import takes: ui-review <folder>`);
 } else {
-  fail(`no command "${command}" (view, status, scenarios, runs, notes export)`);
+  fail(`no command "${command}" (view, run, status, scenarios, runs, notes export)`);
 }

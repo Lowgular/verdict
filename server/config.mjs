@@ -87,7 +87,5 @@ export function readConfig(env = process.env, dotenv = dotEnv(env)) {
     notesStore: asked || (supabaseUrl && supabaseKey ? 'supabase' : 'file'),
     // where the runs are kept (server/runs/): file, in <project>/.verdict/runs or RUNS_DIR; supabase, a bucket too
     runsStore: get('RUNS_STORE') || 'file', runsDir: get('RUNS_DIR'), runsBucket: get('RUNS_BUCKET'), runsProject: get('RUNS_PROJECT'),
-    // the command that plays a scenario, the scenario's id added to it ("e2e-tester run"): the Run button's
-    tester: get('VERDICT_TESTER'),
   };
 }

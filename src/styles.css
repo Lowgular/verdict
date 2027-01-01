@@ -705,3 +705,11 @@ button.pv-twist:hover { color: var(--v-text); background: var(--v-hover); }
 .pv-err { color: var(--v-soft); }
 .ex-row.file .ex-name { font-weight: 600; }
 .pv-actions li { cursor: default; } .pv-actions li:hover { background: none; }
+/* the runner's buttons in the list: on a row, shown on hover; in the title, a small split button */
+.ex-row .fv-go { width: 18px; height: 18px; opacity: 0; color: #2ea043; flex: none; } .ex-row:hover .fv-go { opacity: 1; }
+.ex-row .fv-go .ci { font-size: 13px; }
+.vsc .fv-run-side { margin-left: 8px; }
+.vsc .fv-run-side .fv-run { height: 20px; padding: 0 7px 0 5px; font-size: 11px; gap: 4px; text-transform: none; letter-spacing: 0; }
+.vsc .fv-run-side .fv-run-more { padding: 0 3px; }
+.vsc .fv-run-side .fv-run-menu { left: auto; right: 0; min-width: 210px; }
+.vsc .fv-run-menu button:disabled { opacity: .5; cursor: default; }

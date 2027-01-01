@@ -87,9 +87,9 @@ export class Api {
   getFeatureFile(file: string): Promise<{ file: string; lines: string[] }> {
     return this.json(`/api/features/file?file=${encodeURIComponent(file)}`);
   }
-  /** The tester plays the scenario; the list says it is playing until it is done. */
-  playScenario(id: string, headed = false): Promise<{ playing: string }> {
-    return this.json('/api/features/play', this.body('POST', { id, headed }));
+  /** The runner plays scenarios: some by id, the ones to play, or all; the list says they are playing until done. */
+  play(which: { ids?: string[]; toPlay?: boolean; all?: boolean }, headed = false): Promise<{ playing: string; scenarios: string[] }> {
+    return this.json('/api/features/play', this.body('POST', { ...which, headed }));
   }
   getTrace(run: string, person: string): Promise<TraceModel> {
     return this.json(`/api/features/trace?run=${encodeURIComponent(run)}&person=${encodeURIComponent(person)}`);

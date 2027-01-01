@@ -78,8 +78,6 @@ export interface FeaturesInfo {
   scenarios: Scenario[];
   orphans: Orphan[];
   runs: { store: string; where: string };
-  /** Whether a tester is set (VERDICT_TESTER): the Run button's. */
-  tester: boolean;
   sync: SyncReport | null;
 }
 

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "See the feature files of a repository, what a range of commits changed in them, and the runs a tester left of their scenarios; pin notes on what you see, and hand them to whoever fixes it.",
+  "description": "See a project's feature files and the runs of their scenarios, pin notes on what you see, and have an agent play the scenarios in real browsers.",
   "type": "module",
   "bin": {
     "verdict": "bin/cli.mjs"

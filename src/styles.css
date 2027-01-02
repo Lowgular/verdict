@@ -145,7 +145,7 @@ rv-note-form { display: block; cursor: default; }
 .ci-debug-start::before { content: '\ead3'; } .ci-debug-stop::before { content: '\ead7'; } .ci-history::before { content: '\ea82'; } .ci-link-external::before { content: '\eb14'; }
 .ci-sync::before { content: '\ea77'; } .ci-link::before { content: '\eb15'; } .ci-check::before { content: '\eab2'; } .ci-warning::before { content: '\ea6c'; }
 .ci-chevron-right::before { content: '\eab6'; } .ci-chevron-down::before { content: '\eab4'; } .ci-split-horizontal::before { content: '\eb56'; }
-.ci-unfold::before { content: '\eb73'; } .ci-fold::before { content: '\eaf5'; } .ci-close::before { content: '\ea76'; }
+.ci-unfold::before { content: '\eb73'; } .ci-fold::before { content: '\eaf5'; } .ci-close::before { content: '\ea76'; } .ci-tag::before { content: '\ea66'; }
 .ci-git-compare::before { content: '\eafd'; } .ci-account::before { content: '\eb99'; } .ci-database::before { content: '\eace'; }
 .ci-source-control::before { content: '\ea68'; } .ci-arrow-up::before { content: '\eaa1'; } .ci-arrow-down::before { content: '\ea9a'; }
 .ci-search::before { content: '\ea6d'; } .ci-eye::before { content: '\ea70'; } .ci-eye-closed::before { content: '\eae7'; }
@@ -361,6 +361,16 @@ rv-features { display: block; height: 100%; }
 .vsc .fv-run-menu .ci { font-size: 14px; line-height: 1; }
 .fv-person { border: 1px solid var(--v-border); background: none; color: var(--v-soft); border-radius: 10px; padding: 0 9px; height: 20px; font-size: 11.5px; cursor: pointer; }
 .fv-person.on { background: var(--v-accent); border-color: var(--v-accent); color: #fff; }
+/* a scenario's tags (its ticket, its criteria) on its bar; the list narrowed to one */
+.fv-tags { display: inline-flex; gap: 4px; margin-left: 10px; min-width: 0; overflow: hidden; }
+.fv-tag { border: 1px solid var(--v-border); background: none; color: var(--v-soft); border-radius: 3px; padding: 0 6px; height: 20px; font: 11px var(--v-mono, ui-monospace, monospace); cursor: pointer; white-space: nowrap; }
+.fv-tag:hover { color: var(--v-text); border-color: var(--v-soft); }
+.fv-tag.on { background: var(--v-accent); border-color: var(--v-accent); color: #fff; }
+.fv-tag-box { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 4px 0 7px; border: 1px solid var(--v-border); border-radius: 10px; color: var(--v-soft); font-size: 11.5px; }
+.fv-tag-box.on { border-color: var(--v-accent); color: var(--v-text); }
+.fv-tag-box .ci { font-size: 12px; }
+.fv-tag-box input { width: 84px; border: 0; outline: 0; background: none; color: var(--v-text); font: inherit; padding: 0; }
+.fv-tag-box .ib { width: 16px; height: 16px; }
 .fv-head { padding: 10px 16px 8px; border-bottom: 1px solid var(--v-border); }
 .fv-title { display: flex; align-items: center; gap: 10px; }
 .fv-title h2 { font-size: 15px; font-weight: 600; margin: 0; }

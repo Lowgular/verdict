@@ -164,6 +164,7 @@ const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
  *   runs begin <scenario id>   an empty folder to leave the run in, stamped with the scenario's checksum (prints it)
  *   runs commit <folder>       the finished run takes its place in the store (and, a shared store: is sent)
  *   runs adopt                 moves the runs left beside the feature files into the store
+ *   runs slim [--dry-run] [--keep-video]   cuts every run on this machine to what the viewer shows
  *   runs push [--dry-run] [--force]   a shared store: sends the runs of this machine that are not there yet
  *   runs pull                  a shared store: brings every file of the runs others left (the viewer brings them as they are opened)
  *   runs [--json]              what is there
@@ -194,6 +195,14 @@ export async function runsCommand(args, cwd = process.cwd()) {
     console.log(`${moved.length} ${moved.length === 1 ? 'run' : 'runs'} moved into ${p.store.local ?? p.store.where}`);
     return 0;
   }
+  if (what === 'slim') {
+    const { options } = parseArgs(rest, { '--dry-run': false, '--keep-video': false });
+    const done = p.store.slim({ video: !!options['keep-video'], dry: !!options['dry-run'] });
+    const before = done.reduce((n, r) => n + r.before, 0), after = done.reduce((n, r) => n + r.after, 0);
+    for (const r of done) if (r.after < r.before) console.log(`${mb(r.before).padStart(10)} → ${mb(r.after).padStart(8)}  ${r.id}`);
+    console.log(`${done.length} ${done.length === 1 ? 'run' : 'runs'}: ${mb(before)} ${options['dry-run'] ? 'would come to' : 'now'} ${mb(after)}`);
+    return 0;
+  }
   if (what === 'push' || what === 'pull') {
     if (!p.store.push) throw usageError(`runs ${what} is for a shared store: RUNS_STORE=supabase in .env (this one is ${p.store.kind})`);
     const { options } = parseArgs(rest, { '--dry-run': false, '--force': false });
@@ -215,7 +224,7 @@ export async function runsCommand(args, cwd = process.cwd()) {
     console.log(options['dry-run'] ? `${runs.length} runs would take ${mb(total)} in ${p.store.where}` : `${sent} of ${runs.length} runs sent to ${p.store.where}: ${mb(total)}`);
     return 0;
   }
-  if (what && what !== '--json') throw usageError(`runs ${what}: it is begin, commit, adopt, push or pull`);
+  if (what && what !== '--json') throw usageError(`runs ${what}: it is begin, commit, adopt, slim, push or pull`);
   const runs = p.store.list();
   if (what === '--json') { console.log(JSON.stringify(runs.map((r) => ({ key: r.key, checksum: r.checksum, id: r.id, dir: r.dir, verdict: r.result.verdict ?? null, finished: r.result.finished ?? null, legacy: r.legacy })), null, 2)); return 0; }
   for (const r of runs) console.log(`${r.key.padEnd(18)} ${(r.result.verdict ?? '?').padEnd(8)} ${r.id}${r.legacy ? '  (beside its feature file)' : ''}`);

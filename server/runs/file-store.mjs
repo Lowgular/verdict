@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checksumOfTexts, featureFiles } from '../features.mjs';
+import { slimRun } from './slim.mjs';
 
 const FACTS = '.run.json';
 const readJson = (f) => { try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); return j && typeof j === 'object' ? j : null; } catch { return null; } };
@@ -13,9 +14,13 @@ const isKey = (k) => /^[a-z0-9][a-z0-9-]{3,63}$/.test(k);
 export class FileRunsStore {
   kind = 'file';
 
-  /** @param {{ root: string, featuresDir: string, dir?: string }} o  dir: another folder than <root>/.verdict/runs */
-  constructor({ root, featuresDir, dir }) {
+  /**
+   * @param {{ root: string, featuresDir: string, dir?: string, keep?: string }} o  dir: another folder than
+   *   <root>/.verdict/runs. keep: 'all' keeps a run as its tester left it; otherwise it is kept slim (slim.mjs)
+   */
+  constructor({ root, featuresDir, dir, keep }) {
     this.featuresDir = featuresDir;
+    this.keep = keep === 'all' ? 'all' : 'slim';
     this.dir = dir ? path.resolve(root, dir) : path.join(root, '.verdict', 'runs');
     this.where = path.relative(root, this.dir) || this.dir;
   }
@@ -109,7 +114,13 @@ export class FileRunsStore {
     const to = path.join(this.dir, facts.checksum);
     fs.rmSync(to, { recursive: true, force: true });
     fs.renameSync(dir, to);
+    if (this.keep !== 'all') { try { slimRun(to); } catch { /* kept as it was left */ } }
     return this.#run(facts.checksum, to);
+  }
+
+  /** Every run here cut to what the viewer shows (slim.mjs). Returns [{ id, before, after }], bytes. */
+  slim({ video = false, dry = false } = {}) {
+    return this.list().filter((r) => fs.existsSync(path.join(r.dir, 'result.json'))).map((r) => ({ id: r.id, ...slimRun(r.dir, { video, dry }) }));
   }
 
   /** Moves the runs beside the feature files into the store (the newest of each checksum). Returns what moved. */

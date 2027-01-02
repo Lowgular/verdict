@@ -8,8 +8,18 @@
   "bin": {
     "verdict": "bin/cli.mjs"
   },
+  "files": [
+    "bin",
+    "server",
+    "runner",
+    "grammars",
+    "dist",
+    "README.md",
+    ".env.example"
+  ],
   "scripts": {
     "build": "ng build",
+    "prepare": "ng build",
     "ng": "ng",
     "test": "node --test test/*.test.mjs"
   },

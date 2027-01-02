@@ -200,6 +200,16 @@ test('the notes as a brief: what is wrong, where, what the tester saw; an accept
   for (const part of ['# 1 note from the review', '## features/list.feature', '### A draft is private (features/list.feature:9)', 'What is wrong: **app**', 'Step 04: Then I see a card', 'The tester there (pass): saw 4', '/x/n1.png (the point at 10% across, 20% down)', '> The card has no name.', 'note n1']) assert.ok(text.includes(part), part + '\n' + text);
   assert.ok(!text.includes('open one'));
   assert.equal(exportNotes([note({ state: 'open' })], p), 'No accepted notes.');
+  // by tag: the brief of one change, and a brief for each
+  const other = note({ id: 'n3', scenario: 'list/the-command-needs-a-name', step: null, note: 'no hint' });
+  assert.ok(text.includes('- Tags: @list @core'));
+  const ofCore = exportNotes([note({}), other], p, { tag: 'core' });
+  assert.ok(ofCore.startsWith('# 1 note from the review of the scenarios tagged @core (accepted)') && !ofCore.includes('no hint'));
+  assert.equal(exportNotes([note({}), other], p, { tag: '@PROJ-*' }), 'No accepted notes on the scenarios tagged @PROJ-*.');
+  const each = exportNotes([note({}), other], p, { by: 'co*' });
+  assert.deepEqual(each.split('\n').filter((l) => l.startsWith('## ')), ['## @core', '## no tag like @co*']);
+  assert.ok(each.indexOf('### A draft is private (features/list.feature:9)') < each.indexOf('## no tag like') && each.indexOf('no hint') > each.indexOf('## no tag like'));
+  assert.deepEqual(JSON.parse(exportNotes([note({}), other], p, { json: true, tag: 'list' })).map((r) => r.tags), [['list', 'core'], ['list']]);
   play(p, a, { finished: '2026-12-12T10:00:00.000Z' });
   p = readProject(featuresDir, { config: CONFIG });
   assert.deepEqual(JSON.parse(exportNotes([note({})], p, { state: 'all', json: true })).map((r) => [r.state, r.target, r.line, r.stale]), [['verify', 'app', 9, false]]);

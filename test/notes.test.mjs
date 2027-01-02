@@ -36,7 +36,7 @@ const note = { screen: 'list-owner', state: 'card', picture: 'built', x: 10.5, y
 
 test('config: which store, and whose notes', () => {
   assert.equal(DEFAULT_REVIEWER, 'reviewer', 'the default reviewer is nobody in particular');
-  assert.deepEqual(readConfig({}, {}), { reviewer: 'reviewer', supabaseUrl: '', supabaseKey: '', notesStore: 'file', runsStore: 'file', runsDir: '', runsBucket: '', runsProject: '' });
+  assert.deepEqual(readConfig({}, {}), { reviewer: 'reviewer', supabaseUrl: '', supabaseKey: '', notesStore: 'file', runsStore: 'file', runsDir: '', runsKeep: '', runsBucket: '', runsProject: '' });
   const both = { SUPABASE_URL: 'https://x.supabase.co/', SUPABASE_SERVICE_KEY: 'k' };
   const c = readConfig({ NOTES_REVIEWER: 'env-rev' }, { NOTES_REVIEWER: 'file-rev', ...both });
   assert.deepEqual([c.reviewer, c.notesStore, c.supabaseUrl], ['env-rev', 'supabase', 'https://x.supabase.co'], 'the environment over .env; both set means supabase');

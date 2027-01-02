@@ -34,6 +34,7 @@ const keep = (k: string, v: string) => { try { localStorage.setItem(k, v); } cat
 const kept = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const url = (run: string, file: string) => `/runs/${encodeURIComponent(run)}/${file}`;
 const FILTER = 'verdict.features.filter';
+const TAG = 'verdict.features.tag';
 const LOG_OPEN = 'verdict.features.log';
 const GIT_TITLE: Record<string, string> = { A: 'New: never played', M: 'Out of sync: its steps are not the ones its last run played' };
 const TARGETS: { k: NoteTarget; label: string; title: string }[] = [
@@ -91,14 +92,14 @@ const PLAY_MS = 2500;
                       <span class="ci ci-debug-stop"></span> Stop
                     </button>
                   } @else {
-                    <button type="button" class="fv-run" data-a="run-all" [disabled]="anyPlaying()" [title]="anyPlaying() ? 'Playing, started in a terminal: stop it there' : 'The runner plays all ' + info()!.scenarios.length + ' scenarios'" (click)="runSet({ path: '' }, info()!.scenarios.length)">
-                      <span class="ci" [class.ci-play]="!anyPlaying()" [class.ci-loading]="anyPlaying()" [class.fv-spin]="anyPlaying()"></span> {{ anyPlaying() ? 'Playing' : 'Run all' }}
+                    <button type="button" class="fv-run" data-a="run-all" [disabled]="anyPlaying()" [title]="anyPlaying() ? 'Playing, started in a terminal: stop it there' : tag() ? 'The runner plays the ' + tagged().length + ' scenarios tagged @' + tag() : 'The runner plays all ' + info()!.scenarios.length + ' scenarios'" (click)="runSet(allOrTag(), tagged().length)">
+                      <span class="ci" [class.ci-play]="!anyPlaying()" [class.ci-loading]="anyPlaying()" [class.fv-spin]="anyPlaying()"></span> {{ anyPlaying() ? 'Playing' : tag() ? 'Run @' + tag() : 'Run all' }}
                     </button>
                   }
                   <button type="button" class="fv-run fv-run-more" data-a="run-all-more" [disabled]="anyPlaying()" title="More ways to run" aria-haspopup="menu" [attr.aria-expanded]="allMenu()" (click)="allMenu.set(!allMenu())"><span class="ci ci-chevron-down"></span></button>
                   @if (allMenu()) {
                     <div class="fv-run-menu" role="menu">
-                      <button type="button" role="menuitem" data-a="run-all-headed" (click)="runSet({ path: '' }, info()!.scenarios.length, true)"><span class="ci ci-browser"></span> Run all, headed</button>
+                      <button type="button" role="menuitem" data-a="run-all-headed" (click)="runSet(allOrTag(), tagged().length, true)"><span class="ci ci-browser"></span> {{ tag() ? 'Run @' + tag() : 'Run all' }}, headed</button>
                     </div>
                   }
                 </span>
@@ -107,6 +108,16 @@ const PLAY_MS = 2500;
                 <button type="button" [class]="'rg-chip' + (filter() === 'play' ? ' on' : '')" data-filter="play" title="New scenarios, changed ones, and the ones a sync asked to play again" (click)="setFilter('play')"><span class="ci ci-sync"></span> To play {{ counts().play }}</button>
                 <button type="button" [class]="'rg-chip' + (filter() === 'today' ? ' on' : '')" data-filter="today" title="Scenarios whose run is of the last 24 hours: what there is to look at" (click)="setFilter('today')">Played today {{ counts().today }}</button>
                 <button type="button" [class]="'rg-chip' + (filter() === 'notes' ? ' on' : '')" data-filter="notes" title="Scenarios with notes that are not closed or rejected" (click)="setFilter('notes')"><span class="ci ci-comment"></span> {{ counts().notes }}</button>
+                @if (allTags().length) {
+                  <span [class]="'fv-tag-box' + (tag() ? ' on' : '')">
+                    <span class="ci ci-tag"></span>
+                    <input type="text" data-k="tag" list="fv-tags" placeholder="tag" spellcheck="false" autocomplete="off" [value]="tag()"
+                           title="Only the scenarios with this tag: a ticket (PROJ-12), a criterion (ac-14). * stands for anything: PROJ-*. Run and the notes' brief then mean these scenarios."
+                           (input)="setTag($any($event.target).value)" (keydown.escape)="setTag('')" />
+                    @if (tag()) { <button type="button" class="ib" data-a="tag-clear" title="Every tag" (click)="setTag('')"><span class="ci ci-close"></span></button> }
+                    <datalist id="fv-tags">@for (t of allTags(); track t) { <option [value]="t"></option> }</datalist>
+                  </span>
+                }
               </div>
               <div class="ex-list fv-tree">
                 @for (r of tree(); track r.key) {
@@ -137,8 +148,8 @@ const PLAY_MS = 2500;
                     </div>
                   }
                 }
-                @if (!tree().length) { <p class="cn-empty">{{ filter() ? 'No scenario ' + (filter() === 'play' ? 'is to play' : filter() === 'today' ? 'was played in the last 24 hours' : 'has an open note') + '.' : 'No feature files.' }}</p> }
-                @if (info()!.orphans.length && !filter()) {
+                @if (!tree().length) { <p class="cn-empty">{{ filter() ? 'No scenario ' + (tag() ? 'tagged @' + tag() + ' ' : '') + (filter() === 'play' ? 'is to play' : filter() === 'today' ? 'was played in the last 24 hours' : 'has an open note') + '.' : tag() ? 'No scenario is tagged @' + tag() + '.' : 'No feature files.' }}</p> }
+                @if (info()!.orphans.length && !filter() && !tag()) {
                   <div class="ex-row dir fv-orphans-head" (click)="orphansOpen.set(!orphansOpen())" title="Runs of scenarios that are gone or were rewritten: an earlier commit still shows them">
                     <span class="ci ex-twist" [class.ci-chevron-down]="orphansOpen()" [class.ci-chevron-right]="!orphansOpen()"></span><span class="ex-name soft">Earlier runs, of scenarios gone since</span><span class="fv-tally">{{ info()!.orphans.length }}</span></div>
                   @if (orphansOpen()) {
@@ -259,6 +270,11 @@ const PLAY_MS = 2500;
                       <span class="ci" [class.ci-debug-start]="!playing()" [class.ci-debug-stop]="playing()"></span>
                     </button>
                   </div>
+                  @if (s.tags.length) {
+                    <span class="fv-tags" data-k="tags">
+                      @for (t of s.tags; track t) { <button type="button" [class]="'fv-tag' + (isTag(t) ? ' on' : '')" [attr.data-tag]="t" [title]="isTag(t) ? 'Every tag again' : 'Only the scenarios tagged @' + t" (click)="setTag(isTag(t) ? '' : t)">&#64;{{ t }}</button> }
+                    </span>
+                  }
                   <span class="sp"></span>
                   <div class="vsc-actions">
                     @if (people().length > 1) {
@@ -513,7 +529,7 @@ const PLAY_MS = 2500;
             <aside class="vsc-side vsc-notes">
               <div class="sb-title"><span>Notes</span><span class="sb-count">{{ scenarioNotes().length }}</span><span class="sp"></span>
                 <button type="button" class="ib" data-a="export" [disabled]="!noteCounts().accepted && !noteCounts().open"
-                        [title]="noteCounts().accepted ? 'Copy the ' + noteCounts().accepted + ' accepted notes of every scenario as a brief for whoever fixes them' : 'Copy the ' + noteCounts().open + ' open notes as a brief (none is accepted yet)'" (click)="exportNotes()">
+                        [title]="(noteCounts().accepted ? 'Copy the ' + noteCounts().accepted + ' accepted notes of every scenario as a brief for whoever fixes them' : 'Copy the ' + noteCounts().open + ' open notes as a brief (none is accepted yet)') + (tag() ? ': only those of the scenarios tagged @' + tag() : '')" (click)="exportNotes()">
                   <span class="ci" [class.ci-export]="!exported()" [class.ci-check]="exported()"></span>
                 </button>
               </div>
@@ -646,9 +662,24 @@ export class FeaturesPage implements OnDestroy {
   private readonly dayAgo = signal(Date.now() - 86400000);
   private playedToday = (s: Scenario) => !!s.result && Date.parse(s.result.finished ?? s.result.taken) > this.dayAgo();
   private readonly openNotes = computed(() => { const m = new Set<string>(); for (const n of this.notes()) { const st = this.noteState(n); if (st !== 'closed' && st !== 'rejected') m.add(n.scenario); } return m; });
-  private listed = (s: Scenario) => { const f = this.filter(); return !f || (f === 'play' ? this.toPlay(s) : f === 'today' ? this.playedToday(s) : this.openNotes().has(s.id)); };
+  /** The tag the list is narrowed to ("PROJ-12", "PROJ-*"), as typed; Run all and the notes' brief then mean its scenarios. */
+  protected readonly tag = signal((kept(TAG) ?? '').trim());
+  protected setTag(t: string) { const next = t.trim().replace(/^@/, ''); this.tag.set(next); keep(TAG, next); }
+  private readonly tagIs = computed(() => {
+    const t = this.tag();
+    if (!t) return null;
+    const re = new RegExp('^' + t.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i');
+    return (x: string) => re.test(x);
+  });
+  protected isTag = (t: string) => !!this.tagIs()?.(t);
+  private hasTag = (s: Scenario) => { const is = this.tagIs(); return !is || s.tags.some(is); };
+  protected readonly allTags = computed(() => [...new Set((this.info()?.scenarios ?? []).flatMap((s) => s.tags))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })));
+  /** The scenarios Run all means: those of the tag, or all. */
+  protected readonly tagged = computed(() => (this.info()?.scenarios ?? []).filter((s) => this.hasTag(s)));
+  protected allOrTag = () => (this.tag() ? { path: '', tag: this.tag() } : { path: '' });
+  private listed = (s: Scenario) => { const f = this.filter(); return this.hasTag(s) && (!f || (f === 'play' ? this.toPlay(s) : f === 'today' ? this.playedToday(s) : this.openNotes().has(s.id))); };
   protected readonly counts = computed(() => {
-    const all = this.info()?.scenarios ?? [];
+    const all = this.tagged();
     return { play: all.filter((s) => this.toPlay(s)).length, today: all.filter((s) => this.playedToday(s)).length, notes: all.filter((s) => this.openNotes().has(s.id)).length };
   });
   protected readonly logOpen = signal(kept(LOG_OPEN) !== 'no');
@@ -777,7 +808,7 @@ export class FeaturesPage implements OnDestroy {
     interface Dir { name: string; path: string; dirs: Map<string, Dir>; files: string[] }
     const root: Dir = { name: '', path: '', dirs: new Map(), files: [] };
     const listed = info.scenarios.filter((x) => this.listed(x));
-    const filtering = !!this.filter();
+    const filtering = !!this.filter() || !!this.tag();
     for (const file of info.files) {
       if (filtering && !listed.some((x) => x.file === file)) continue;
       const parts = file.split('/');
@@ -1061,7 +1092,7 @@ export class FeaturesPage implements OnDestroy {
   protected run(s: Scenario, headed = false) { return this.runSet({ id: s.id }, 1, headed); }
 
   /** The runner plays one scenario, or every scenario of a feature file or a folder ('' is all). More than a few is asked about first: each takes an agent some minutes. */
-  protected async runSet(which: { id?: string; path?: string }, count: number, headed = false) {
+  protected async runSet(which: { id?: string; path?: string; tag?: string }, count: number, headed = false) {
     this.runMenu.set(false);
     this.allMenu.set(false);
     this.runError.set(null);
@@ -1379,7 +1410,7 @@ export class FeaturesPage implements OnDestroy {
   /** The accepted notes (the open ones when none is accepted yet) of every scenario, copied as a brief. */
   protected async exportNotes() {
     try {
-      const text = await this.api.exportFeatureNotes(this.noteCounts().accepted ? 'accepted' : 'open');
+      const text = await this.api.exportFeatureNotes(this.noteCounts().accepted ? 'accepted' : 'open', this.tag());
       await navigator.clipboard.writeText(text);
       this.exported.set(true); setTimeout(() => this.exported.set(false), 1500);
     } catch (e) { this.notesError.set(`The notes were not copied: ${(e as Error).message}`); }

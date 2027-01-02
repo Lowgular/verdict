@@ -90,6 +90,7 @@ test('which scenarios a command means: nothing, a folder, a feature file, a line
   assert.deepEqual(ids(['list.feature:13']), ['list/the-command']);
   assert.deepEqual(ids(['list.feature:11']), ['list/a-draft'], 'a line inside a scenario is that scenario');
   assert.deepEqual(ids([], F, ['@core']), ['list/a-draft']);
+  assert.deepEqual([ids([], F, ['CO*']), ids([], F, ['co']), ids([], F, ['nope-*'])], [['list/a-draft'], [], []], 'a tag in any case; * is anything, and nothing less is a part of a tag');
   for (const nope of ['nope', 'nope.feature', 'list.feature:2', '../elsewhere']) assert.deepEqual(chooseScenarios(all, F, F, [nope]).unknown, [nope]);
   assert.deepEqual(peopleOf(APP), ['user-1', 'keith.ryan']);
 });
@@ -155,12 +156,16 @@ test('the viewer\'s Run buttons: a scenario, a feature file, everything, played 
       assert.equal((await call('/api/features/play', { id: first.scenarios[1].id })).status, 409, 'it is playing already');
       assert.equal((await call('/api/features/play', { id: 'nope' })).status, 404);
       assert.equal((await call('/api/features/play', { path: '../x' })).status, 404);
+      assert.equal((await call('/api/features/play', { path: '', tag: 'nope' })).status, 404, 'no scenario has that tag');
       const after = await until(async () => { const f = (await call('/api/features')).body; return f.scenarios[1].status.state === 'played' && !f.scenarios[1].playing && f; });
       assert.equal(after.scenarios[0].status.state, 'new', 'only the one asked for was played');
       const file = await call('/api/features/play', { path: 'list.feature', headed: true });
       assert.deepEqual([file.status, file.body.scenarios.length], [202, 2], 'a feature file: all its scenarios');
       const done = await until(async () => { const f = (await call('/api/features')).body; return f.scenarios.every((s) => s.status.state === 'played' && !s.playing) && f; });
       assert.deepEqual(done.scenarios.map((s) => s.result.verdict), ['pass', 'pass']);
+      const tagged = await call('/api/features/play', { path: '', tag: '@CORE' });
+      assert.deepEqual([tagged.status, tagged.body.scenarios], [202, ['list/a-draft-is-private-until-it-is-published']], 'a tag: the scenarios that carry it');
+      await until(async () => (await call('/api/features')).body.scenarios.every((s) => !s.playing));
       assert.equal((await call('/api/features/play', { path: '' })).status, 202, 'nothing named: everything');
       await until(async () => (await call('/api/features')).body.scenarios.every((s) => !s.playing));
     } finally { child.kill(); }

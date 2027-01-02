@@ -206,6 +206,15 @@ export function peopleOf(app) {
 }
 
 /**
+ * Whether a scenario's tag is the one asked for: "@PROJ-12" or "PROJ-12", any case; * stands for anything
+ * ("PROJ-*": every tag of that project's tickets).
+ */
+export function tagMatcher(pattern) {
+  const re = new RegExp('^' + String(pattern).trim().replace(/^@/, '').split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i');
+  return (tag) => re.test(tag);
+}
+
+/**
  * Which scenarios a command means: none given is all; a feature's name is its scenarios; "<feature>/<slug>"
  * or the start of a slug is one; @tag (or tag) given with --tag keeps those with the tag.
  */
@@ -217,7 +226,7 @@ export function chooseScenarios(all, picks = [], tags = []) {
     for (const p of picks) if (!all.some((s) => s.feature === p || s.id === p || s.id.startsWith(p.includes('/') ? p : `${s.feature}/${p}`))) unknown.push(p);
     if (unknown.length) return { chosen: [], unknown };
   }
-  const want = tags.map((t) => t.replace(/^@/, ''));
-  if (want.length) chosen = chosen.filter((s) => want.some((t) => s.tags.includes(t)));
+  const want = tags.map(tagMatcher);
+  if (want.length) chosen = chosen.filter((s) => want.some((is) => s.tags.some(is)));
   return { chosen, unknown: [] };
 }

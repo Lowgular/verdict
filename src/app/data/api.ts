@@ -88,7 +88,7 @@ export class Api {
     return this.json(`/api/features/file?file=${encodeURIComponent(file)}`);
   }
   /** The runner plays one scenario (id), or every scenario of a feature file or a folder (path; '' is all). */
-  play(which: { id?: string; path?: string }, headed = false): Promise<{ playing: string; scenarios: string[] }> {
+  play(which: { id?: string; path?: string; tag?: string }, headed = false): Promise<{ playing: string; scenarios: string[] }> {
     return this.json('/api/features/play', this.body('POST', { ...which, headed }));
   }
   /** Stops the runner playing a scenario (and what it plays beside it), or every runner the viewer started. */
@@ -105,8 +105,8 @@ export class Api {
     return `/api/features/trace/file?run=${encodeURIComponent(run)}&person=${encodeURIComponent(person)}&entry=${encodeURIComponent(entry)}`;
   }
   /** The notes of a state (accepted, open, verify, all…) as a brief for whoever fixes them. */
-  async exportFeatureNotes(state: string): Promise<string> {
-    return (await this.json<{ text: string }>(`/api/features/notes/export?state=${encodeURIComponent(state)}`)).text;
+  async exportFeatureNotes(state: string, tag = ''): Promise<string> {
+    return (await this.json<{ text: string }>(`/api/features/notes/export?state=${encodeURIComponent(state)}${tag ? '&tag=' + encodeURIComponent(tag) : ''}`)).text;
   }
   async listFeatureNotes(): Promise<FeatureNote[]> {
     return (await this.json<{ notes: FeatureNote[] }>('/api/notes/features')).notes;

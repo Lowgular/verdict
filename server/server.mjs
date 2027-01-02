@@ -14,7 +14,7 @@ import { CODE, FEATURES } from './notes/model.mjs';
 import { CodeError, openSnapshot } from './code/snapshot.mjs';
 import { pointAt } from './code/nodes.mjs';
 import { relatedFiles } from './code/related.mjs';
-import { featureFiles, playOf, readScenarios, resolveFeaturesDir } from './features.mjs';
+import { featureFiles, playOf, readScenarios, resolveFeaturesDir, tagMatcher } from './features.mjs';
 import { exportNotes } from './notes/export.mjs';
 import { callsModel } from './calls.mjs';
 import { traceEntry, traceModel } from './trace.mjs';
@@ -31,7 +31,7 @@ export const appBuilt = () => fs.existsSync(path.join(APP, 'index.html'));
 /** Playwright's own trace viewer, a static web app that opens a run's trace zip (the link at the player's top right). */
 const TRACE_VIEWER = (() => { try { return path.join(path.dirname(createRequire(import.meta.url).resolve('playwright-core/package.json')), 'lib', 'vite', 'traceViewer'); } catch { return path.join(ROOT, 'node_modules', 'playwright-core', 'lib', 'vite', 'traceViewer'); } })();
 /** Monaco, the editor of the code view, as its package ships it: loaded by its own AMD loader from /vs/. */
-const MONACO = path.join(ROOT, 'node_modules', 'monaco-editor', 'min', 'vs');
+const MONACO = (() => { try { return path.join(path.dirname(createRequire(import.meta.url).resolve('monaco-editor/package.json')), 'min', 'vs'); } catch { return path.join(ROOT, 'node_modules', 'monaco-editor', 'min', 'vs'); } })();   // beside verdict, or above it when verdict is a project's dependency
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -323,11 +323,11 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
    *   GET  /api/features             the feature files, every scenario with its steps, its state (new, changed,
    *                                  played) and its run; the report of the tester's last sync
    *   GET  /api/features/file?file=  a feature file's lines
-   *   POST /api/features/play        { id | path, headed? }: the runner plays a scenario, or those of a file or folder (runner/, its own process)
+   *   POST /api/features/play        { id | path, tag?, headed? }: the runner plays a scenario, or those of a file or folder (with that tag) (runner/, its own process)
    *   POST /api/features/stop        { id? }: stops the runner playing it (or every runner started here)
    *   GET  /api/features/calls?run=  what its tester asked the browsers to do
    *   GET  /api/features/trace?run=&person=   a person's trace; /trace/file?…&entry= one file of it
-   *   GET  /api/features/notes/export?state=  the notes as a brief for whoever fixes them
+   *   GET  /api/features/notes/export?state=&tag=&by=  the notes as a brief for whoever fixes them
    *   GET  /api/features/notes/picture?id=    the picture a note was written on
    */
   async function featuresApi(req, res, parts, only) {
@@ -345,11 +345,12 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     if (parts.length === 1 && parts[0] === 'play') {
       only('POST');
       // which: { id } one scenario, or { path } a feature file or a folder of them ('' is everything), as the command takes it
-      const { id, path: where, headed } = await json(req);
+      const { id, path: where, tag, headed } = await json(req);
       const p = projectNow();
       const under = String(where ?? '').replace(/^\.?\/+|\/+$/g, '');
       if (under.split('/').includes('..')) throw new HttpError(404, 'No such path');
-      const asked = id != null ? p.scenarios.filter((sc) => sc.id === id) : p.scenarios.filter((sc) => !under || sc.file === under || sc.file.startsWith(under + '/'));
+      const tagged = tag ? tagMatcher(tag) : null;
+      const asked = id != null ? p.scenarios.filter((sc) => sc.id === id) : p.scenarios.filter((sc) => (!under || sc.file === under || sc.file.startsWith(under + '/')) && (!tagged || sc.tags.some(tagged)));
       if (!asked.length) throw new HttpError(404, id != null ? 'No such scenario' : 'No scenarios there');
       const chosen = asked.filter((sc) => !playingNow.has(sc.id));
       if (!chosen.length) throw new HttpError(409, 'It is playing already');
@@ -405,7 +406,7 @@ export async function serve({ view = 'ui', dir: given, port = DEFAULT_PORT, noAp
     if (parts.length === 2 && parts[0] === 'notes' && parts[1] === 'export') {
       only('GET');
       const state = q.get('state') || 'accepted';
-      return send(res, 200, { text: exportNotes(await stores.features.list(), projectNow(), { state, pictureOf }) });
+      return send(res, 200, { text: exportNotes(await stores.features.list(), projectNow(), { state, tag: q.get('tag') ?? '', by: q.get('by') ?? '', pictureOf }) });
     }
     if (parts.length === 2 && parts[0] === 'notes' && parts[1] === 'picture') {
       only('GET');

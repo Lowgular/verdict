@@ -67,7 +67,8 @@ export function chooseScenarios(all, featuresDir, cwd = featuresDir, paths = [],
     if (unknown.length) return { chosen: [], unknown };
     chosen = all.filter((s) => picked.has(s));
   }
-  const want = tags.map((t) => t.replace(/^@/, ''));
-  if (want.length) chosen = chosen.filter((s) => want.some((t) => s.tags.includes(t)));
+  // a tag as it is written, any case; * stands for anything ("PROJ-*")
+  const want = tags.map((t) => new RegExp('^' + t.trim().replace(/^@/, '').split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i'));
+  if (want.length) chosen = chosen.filter((s) => want.some((re) => s.tags.some((t) => re.test(t))));
   return { chosen, unknown: [] };
 }

@@ -46,7 +46,7 @@ export function sharedName(root) {
 
 export function createRunsStore(config, project) {
   const kind = (config.runsStore || 'file').toLowerCase();
-  const local = { ...project, dir: config.runsDir };
+  const local = { ...project, dir: config.runsDir, keep: config.runsKeep };
   if (kind === 'file') return new FileRunsStore(local);
   if (kind !== 'supabase') throw usageError(`RUNS_STORE is "${kind}": it is file or supabase`);
   if (!(config.supabaseUrl && config.supabaseKey)) throw usageError('RUNS_STORE is supabase, but SUPABASE_URL and SUPABASE_SERVICE_KEY are not both set');

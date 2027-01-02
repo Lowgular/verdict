@@ -86,6 +86,6 @@ export function readConfig(env = process.env, dotenv = dotEnv(env)) {
     supabaseUrl, supabaseKey,
     notesStore: asked || (supabaseUrl && supabaseKey ? 'supabase' : 'file'),
     // where the runs are kept (server/runs/): file, in <project>/.verdict/runs or RUNS_DIR; supabase, a bucket too
-    runsStore: get('RUNS_STORE') || 'file', runsDir: get('RUNS_DIR'), runsBucket: get('RUNS_BUCKET'), runsProject: get('RUNS_PROJECT'),
+    runsStore: get('RUNS_STORE') || 'file', runsDir: get('RUNS_DIR'), runsKeep: get('RUNS_KEEP'), runsBucket: get('RUNS_BUCKET'), runsProject: get('RUNS_PROJECT'),
   };
 }

@@ -25,7 +25,16 @@ New and changed scenarios are **to play**.
 
 ## Install
 
-Node 20 or newer. There is no package on a registry: install from a clone.
+Node 20 or newer. There is no package on a registry: install from a clone, or as a project's own dependency.
+
+In a project, pinned to a commit so everyone who pulls it has the same verdict (the app is built as it installs):
+
+```sh
+npm install --save-dev github:Lowgular/verdict#<commit>
+npx verdict view      # in the project, or in a folder of feature files
+```
+
+From a clone:
 
 ```sh
 git clone <this repository> && cd verdict
@@ -238,7 +247,7 @@ Where the runs are kept is an adapter ([`server/runs/`](server/runs)), chosen in
 
 | | |
 | --- | --- |
-| `RUNS_STORE=file` (the default) | `<project>/.verdict/runs/<checksum>/`; `RUNS_DIR` for another folder. This machine only. Keep it out of git. |
+| `RUNS_STORE=file` (the default) | `<project>/.verdict/runs/<checksum>/`; `RUNS_DIR` for another folder. This machine only, unless the project commits it: a run is kept slim (about 1 to 2 MB: the result, the step frames, each trace with what the player reads and no page files or DOM snapshots, the log without its pictures), so a project can keep its runs in git for everyone who pulls it. `RUNS_KEEP=all` keeps a run whole; `verdict runs slim` cuts the runs already there. |
 | `RUNS_STORE=supabase` | that folder, and a bucket of a Supabase project everyone shares: `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` (the notes adapter's), `RUNS_BUCKET` (default `verdict-runs`), `RUNS_PROJECT`, the folder the runs go under (default: the repository's name; a project below the repository's root adds its path, so two projects of one repository do not share runs). |
 
 ```
@@ -416,6 +425,7 @@ the viewer
 server/features.mjs  the feature files read (a small Gherkin reader) and a scenario's checksum
 server/status.mjs    the project: each scenario's state and run, the last sync's report; the commands
 server/runs/         where the runs are kept: the interface, the file adapter, the shared one (Supabase Storage)
+server/runs/slim.mjs a kept run cut to what the viewer shows: slim traces, a log without its pictures
 server/notes/        where the notes are kept: the file and Supabase adapters; export.mjs the brief
 server/server.mjs    the local server of the viewer; its play endpoint starts the runner as a process
 server/code/         view code: the snapshots and the node picker

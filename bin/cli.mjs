@@ -13,9 +13,9 @@ The viewer
   ${NAME} view [--port <n>]                 the feature files, their runs, your notes
   ${NAME} status [--json]                   which scenarios are to play
   ${NAME} scenarios [--to-play] [--json]    every scenario with its words, its checksum and its state
-  ${NAME} runs [--json] | runs begin <scenario id> | runs commit <folder> | runs adopt
+  ${NAME} runs [--json] | runs begin <scenario id> | runs commit <folder> | runs adopt | runs slim [--dry-run]
   ${NAME} runs push [--dry-run] [--force] | runs pull
-  ${NAME} notes export [--state <state>] [--json]
+  ${NAME} notes export [--state <state>] [--tag <tag>] [--by <tags>] [--json]
   ${NAME} view features | view ui | view code    one of the three views alone (view ui, view code: see the README)
 
 The runner
@@ -55,6 +55,12 @@ runs
   runs begin <id>     an empty folder for a tester to leave a run in, stamped with the checksum
   runs commit <dir>   that folder, finished, takes its place in the store
   runs adopt          moves the runs left beside the feature files (<feature>/<scenario>/) into the store
+  A run is kept slim: what the viewer shows and no more. Each trace keeps its actions, requests, console and
+  one frame a step, without the page's own files and DOM snapshots (most of a trace's size, and all that
+  Playwright's own trace viewer adds); the log loses the pictures inside it. RUNS_KEEP=all keeps a run whole.
+  runs slim           cuts the runs already on this machine the same way, and drops their videos
+    --dry-run         changes nothing: says what each run would come to
+    --keep-video      leaves the videos
   runs push           a shared store: sends the runs of this machine that are not there yet (a committed run is
                       sent by itself); --dry-run says how much it would take, --force sends them again
   runs pull           a shared store: brings every file of the runs others left; the viewer and the commands
@@ -69,6 +75,10 @@ notes
   notes export        the notes as a brief for whoever fixes them (a coding agent, a ticket), each with its
                       scenario, step, what the tester saw and the picture it was written on
     --state <state>   accepted (default), open, rejected, closed, verify, or all
+    --tag <tag>       only the notes of the scenarios with this tag: the brief of one change, when its
+                      scenarios carry its ticket (@PROJ-12). * stands for anything: --tag 'PROJ-*'
+    --by <tags>       a section for each tag like this in place of one for each file: --by 'PROJ-*' is a
+                      brief for each ticket
     --json            as JSON
   notes push | pull   the notes on pictures (view ui), between ./notes.json and the table ui_notes
 
@@ -105,7 +115,7 @@ async function view(kind, args) {
 }
 
 async function notesExport(args) {
-  const { options } = parseArgs(args, { '--state': true, '--json': false });
+  const { options } = parseArgs(args, { '--state': true, '--tag': true, '--by': true, '--json': false });
   const fs = await import('node:fs');
   const { resolveFeaturesDir } = await import('../server/features.mjs');
   const { featureNotesPath, readProject } = await import('../server/status.mjs');
@@ -119,7 +129,7 @@ async function notesExport(args) {
   const store = createNotesStore(readConfig(), describeFolder(dir), { model: FEATURES, file });
   const pictures = path.join(path.dirname(file), 'note-pictures');
   const pictureOf = (id) => ['.png', '.jpeg'].map((e) => path.join(pictures, id + e)).find((f) => fs.existsSync(f)) ?? null;
-  console.log(exportNotes(await store.list(), readProject(dir), { state: options.state || 'accepted', json: !!options.json, pictureOf }));
+  console.log(exportNotes(await store.list(), readProject(dir), { state: options.state || 'accepted', tag: options.tag || '', by: options.by || '', json: !!options.json, pictureOf }));
 }
 
 async function notes(args) {
